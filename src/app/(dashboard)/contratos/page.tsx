@@ -172,6 +172,20 @@ export default function ContratosPage() {
   const [fantasmas, setFantasmas] = useState<{ senha: number | null; fase: number }[]>([]);
   const [corretoresNoQuadro, setCorretoresNoQuadro] = useState<string[]>([]);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
+  /*
+   * Arquivar passou a exigir confirmação em 25/11/2026. Até então era um
+   * clique só, na mesma linha do seletor de fase e do "Editar dados": o card
+   * sumia do quadro na hora, sem pergunta e sem desfazer.
+   *
+   * Aconteceu com o CT 537 (card 135, ref 65748) — arquivado às 12:00 estando
+   * em "Aguardando assinatura", meia hora depois de a Carol mover ele para lá.
+   * Ela achou que o contrato tinha se perdido. Dos 8 arquivados até aquele
+   * dia, 4 estavam no meio do fluxo (fases 4, 5, 5 e 7), então não foi acaso.
+   *
+   * Guarda o ID, e não um booleano, para a confirmação não "vazar" de um card
+   * para outro se a pessoa trocar de card com ela aberta.
+   */
+  const [confirmarArquivo, setConfirmarArquivo] = useState<number | null>(null);
 
   // Mesma trava de corrida das telas de fechamento: resposta antiga chegando
   // depois da nova pintava o mês errado (22/09/2026).
@@ -220,6 +234,11 @@ export default function ContratosPage() {
       setEventos(d.eventos ?? []);
     }
   }, []);
+
+  // Fechar o card (ou trocar de card) desarma a confirmação de arquivamento:
+  // reabrir um contrato e encontrar "Sim, arquivar" já na tela seria um
+  // convite ao clique errado, que é justamente o que isto evita.
+  useEffect(() => { setConfirmarArquivo(null); }, [aberto?.id]);
 
   useEffect(() => {
     // O e-mail de aviso traz ?card=<id>: abrir direto nele poupa o gerente de
@@ -529,20 +548,42 @@ export default function ContratosPage() {
                       >
                         Editar dados
                       </button>
-                      <button
-                        onClick={async () => {
-                          await fetch(`/api/contratos/${aberto.id}`, {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ arquivado: true }),
-                          });
-                          setAberto(null);
-                          carregar(filtros);
-                        }}
-                        className="flex items-center gap-1.5 text-sm text-gray-500 px-3 py-1.5 rounded-lg hover:bg-gray-50"
-                      >
-                        <Archive size={14} /> Arquivar
-                      </button>
+                      {confirmarArquivo === aberto.id ? (
+                        <span className="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5">
+                          <span className="text-xs text-red-800">
+                            Arquivar {aberto.contrato ? `o CT ${aberto.contrato}` : `este card`}, que está em
+                            {" "}<strong>{nomeFase(aberto.fase)}</strong>? Ele sai do quadro.
+                          </span>
+                          <button
+                            onClick={async () => {
+                              await fetch(`/api/contratos/${aberto.id}`, {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ arquivado: true }),
+                              });
+                              setConfirmarArquivo(null);
+                              setAberto(null);
+                              carregar(filtros);
+                            }}
+                            className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+                          >
+                            Sim, arquivar
+                          </button>
+                          <button
+                            onClick={() => setConfirmarArquivo(null)}
+                            className="px-1.5 py-1 text-xs text-gray-600 hover:underline"
+                          >
+                            Cancelar
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmarArquivo(aberto.id)}
+                          className="flex items-center gap-1.5 text-sm text-gray-500 px-3 py-1.5 rounded-lg hover:bg-gray-50"
+                        >
+                          <Archive size={14} /> Arquivar
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
