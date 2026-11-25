@@ -39,9 +39,22 @@ type Permissoes = { editar: boolean; verBanco: boolean; unidades: string[] | nul
 type Filtros = {
   desde: string; ate: string; fase: string;
   unidade: string; corretor: string; tipo: string;
+  /**
+   * "1" = ver os ARQUIVADOS em vez do quadro (25/11/2026).
+   *
+   * A API já aceitava `?arquivados=1` desde o início, mas a tela nunca usava:
+   * card arquivado sumia e não havia caminho de volta pela interface. Foi o
+   * que prendeu o CT 537 — a Carol perguntou "como faz para desarquivar?" e a
+   * resposta era "não faz".
+   *
+   * Viaja junto dos filtros porque o `querystring()` já monta tudo, mas NÃO é
+   * um filtro: é outra visão, e por isso fica de fora do `temFiltro` e
+   * sobrevive ao botão Limpar.
+   */
+  arquivados: string;
 };
 
-const SEM_FILTRO: Filtros = { desde: "", ate: "", fase: "", unidade: "", corretor: "", tipo: "" };
+const SEM_FILTRO: Filtros = { desde: "", ate: "", fase: "", unidade: "", corretor: "", tipo: "", arquivados: "" };
 
 const querystring = (f: Filtros) => {
   const p = new URLSearchParams();
@@ -49,7 +62,9 @@ const querystring = (f: Filtros) => {
   return p.toString();
 };
 
-const temFiltro = (f: Filtros) => Object.values(f).some(Boolean);
+/** `arquivados` fica de fora: é a visão escolhida, não um filtro aplicado. */
+const temFiltro = (f: Filtros) =>
+  Object.entries(f).some(([k, v]) => k !== "arquivados" && Boolean(v));
 
 const CORES_FASE = [
   "bg-slate-100 text-slate-700", "bg-blue-100 text-blue-700", "bg-amber-100 text-amber-800",
@@ -186,6 +201,7 @@ export default function ContratosPage() {
    * para outro se a pessoa trocar de card com ela aberta.
    */
   const [confirmarArquivo, setConfirmarArquivo] = useState<number | null>(null);
+  const vendoArquivados = filtros.arquivados === "1";
 
   // Mesma trava de corrida das telas de fechamento: resposta antiga chegando
   // depois da nova pintava o mês errado (22/09/2026).
@@ -344,23 +360,34 @@ export default function ContratosPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-gray-800">Contratos</h1>
+          <h1 className="text-xl font-semibold text-gray-800">
+            {vendoArquivados ? "Contratos arquivados" : "Contratos"}
+          </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            {contratos.length} {temFiltro(filtros) ? "no filtro" : "em andamento"}
+            {contratos.length}{" "}
+            {vendoArquivados ? "arquivado(s)" : temFiltro(filtros) ? "no filtro" : "em andamento"}
             {permissoes?.unidades && ` · ${permissoes.unidades.join(", ")}`}
           </p>
         </div>
-        {permissoes?.editar && (
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => {
-              setAberto(null);
-              setEditando({ ...CONTRATO_VAZIO, vendedor: [], comprador: [], banco: { contas: [] } });
-            }}
-            className="flex items-center gap-2 bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700"
+            onClick={() => mudarFiltro({ arquivados: vendoArquivados ? "" : "1" })}
+            className="flex items-center gap-2 border border-gray-300 text-gray-700 text-sm px-3 py-2 rounded-lg hover:bg-gray-50"
           >
-            <Plus size={16} /> Novo contrato
+            {vendoArquivados ? <><Undo2 size={15} /> Voltar ao quadro</> : <><Archive size={15} /> Ver arquivados</>}
           </button>
-        )}
+          {permissoes?.editar && !vendoArquivados && (
+            <button
+              onClick={() => {
+                setAberto(null);
+                setEditando({ ...CONTRATO_VAZIO, vendedor: [], comprador: [], banco: { contas: [] } });
+              }}
+              className="flex items-center gap-2 bg-blue-600 text-white text-sm px-4 py-2 rounded-lg hover:bg-blue-700"
+            >
+              <Plus size={16} /> Novo contrato
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap items-end gap-3">
@@ -412,8 +439,10 @@ export default function ContratosPage() {
             {corretoresNoQuadro.map((n) => <option key={n} value={n} />)}
           </datalist>
         </div>
+        {/* Limpar zera os filtros e MANTÉM a visão: quem está nos arquivados e
+            limpa um filtro quer ver todos os arquivados, não sair deles. */}
         {temFiltro(filtros) && (
-          <button onClick={() => { setFiltros(SEM_FILTRO); carregar(SEM_FILTRO); }}
+          <button onClick={() => { const novo = { ...SEM_FILTRO, arquivados: filtros.arquivados }; setFiltros(novo); carregar(novo); }}
             className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-lg px-3 py-1.5">
             <X size={14} /> Limpar
           </button>
@@ -548,7 +577,24 @@ export default function ContratosPage() {
                       >
                         Editar dados
                       </button>
-                      {confirmarArquivo === aberto.id ? (
+                      {aberto.arquivado ? (
+                        /* Desarquivar não pede confirmação: devolve o card ao
+                           quadro, não tira nada de ninguém. */
+                        <button
+                          onClick={async () => {
+                            await fetch(`/api/contratos/${aberto.id}`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ arquivado: false }),
+                            });
+                            setAberto(null);
+                            carregar(filtros);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+                        >
+                          <Undo2 size={14} /> Desarquivar
+                        </button>
+                      ) : confirmarArquivo === aberto.id ? (
                         <span className="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5">
                           <span className="text-xs text-red-800">
                             Arquivar {aberto.contrato ? `o CT ${aberto.contrato}` : `este card`}, que está em
