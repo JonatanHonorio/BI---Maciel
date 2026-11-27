@@ -19,8 +19,7 @@ import {
   Eye,
   FileText,
   Wallet,
-  ClipboardCheck,
-} from "lucide-react";
+  ClipboardCheck, Wrench, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Session, Role } from "@/lib/auth";
 import { rotaPermitida, descricaoAcesso } from "@/lib/permissoes";
@@ -92,6 +91,9 @@ const grupos: Grupo[] = [
       // API. Gerente e diretora entram; a gerente administrativa não, porque
       // /contratos não está na lista de rotas dela.
       { href: "/contratos", label: "Contratos", icon: ClipboardCheck },
+      // Idem: quem vê é decidido por rotaPermitida, que entende a permissão
+      // avulsa `manutencao` (Erika e Lucélia) e o papel do executor.
+      { href: "/manutencao", label: "Manutenção", icon: Wrench },
     ],
   },
   {
@@ -106,6 +108,8 @@ const grupos: Grupo[] = [
 
 export default function Sidebar({ session }: { session: Session }) {
   const pathname = usePathname();
+  /** Só vale abaixo de `md`; acima disso o CSS mantém a barra aberta. */
+  const [aberto, setAberto] = useState(false);
   const [gerentes, setGerentes] = useState<Gerente[]>([]);
 
   // Admin (todo mundo) ou "diretora" — gerente sem unidade fixa, hoje só a
@@ -155,8 +159,41 @@ export default function Sidebar({ session }: { session: Session }) {
     window.location.href = destino;
   }
 
+  /*
+   * Em tela de celular a barra fica recolhida (27/11/2026). O BI nasceu só
+   * para desktop, e com 224 px fixos sobrava um terço da tela do telefone —
+   * o que inviabilizava a aba de Manutenção, que o funcionário usa em campo.
+   * De `md` para cima nada muda: continua fixa e sempre aberta.
+   */
   return (
-    <aside className="fixed top-0 left-0 z-30 flex h-screen w-56 flex-col bg-slate-900 text-slate-300">
+    <>
+      {!aberto && (
+        <button
+          onClick={() => setAberto(true)}
+          aria-label="Abrir menu"
+          className="fixed top-3 left-3 z-40 rounded-lg bg-slate-900 p-2 text-white shadow-lg md:hidden"
+        >
+          <Menu className="size-5" />
+        </button>
+      )}
+      {aberto && (
+        <div
+          onClick={() => setAberto(false)}
+          className="fixed inset-0 z-30 bg-black/40 md:hidden"
+        />
+      )}
+    <aside
+      className={`fixed top-0 left-0 z-40 flex h-screen w-56 flex-col bg-slate-900 text-slate-300 transition-transform md:z-30 md:translate-x-0 ${aberto ? "translate-x-0" : "-translate-x-full"}`}
+    >
+      {aberto && (
+        <button
+          onClick={() => setAberto(false)}
+          aria-label="Fechar menu"
+          className="absolute top-3 right-3 rounded p-1 text-slate-400 hover:text-white md:hidden"
+        >
+          <X className="size-4" />
+        </button>
+      )}
       <div className="px-5 pt-5 pb-4">
         <h1 className="text-[15px] leading-tight font-semibold tracking-tight text-white">
           BI Maciel
@@ -178,6 +215,8 @@ export default function Sidebar({ session }: { session: Session }) {
                   <Link
                     key={link.href}
                     href={link.href}
+                    // No celular a barra sai da frente assim que a pessoa escolhe.
+                    onClick={() => setAberto(false)}
                     aria-current={ativo ? "page" : undefined}
                     className={cn(
                       "group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors",
@@ -258,5 +297,6 @@ export default function Sidebar({ session }: { session: Session }) {
         </button>
       </div>
     </aside>
+    </>
   );
 }

@@ -20,7 +20,8 @@ export default async function DashboardLayout({
         {/* Sino dos avisos de contrato: fica no layout porque o aviso serve a
             quem está em OUTRA tela. Não desenha nada para quem não tem aviso. */}
         <AvisosContratos />
-        <main className="ml-56 p-6">{children}</main>
+        {/* Sem margem no celular: lá a barra lateral é recolhida. */}
+        <main className="p-4 md:ml-56 md:p-6">{children}</main>
       </div>
     </div>
   );

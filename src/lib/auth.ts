@@ -12,8 +12,12 @@ import type { Tipo } from "./unidade";
  * `contratos` = setor de contratos (a Ana, 25/09/2026): só o Kanban de
  * contratos, em todas as unidades e nas duas verticais. Pelo mesmo motivo
  * acima não pode ser "gerente" sem unidade, que daria "ver como" a ela.
+ *
+ * `manutencao` = o funcionário do setor de manutenção (27/11/2026): só a
+ * aba de Manutenção, e lá dentro só as OS dele. Papel próprio pelo mesmo
+ * motivo dos dois acima — "gerente" sem unidade lhe daria "ver como".
  */
-export type Role = "admin" | "gerente" | "gerente_adm" | "contratos";
+export type Role = "admin" | "gerente" | "gerente_adm" | "contratos" | "manutencao";
 
 export interface Session {
   id: number;
@@ -53,6 +57,15 @@ export interface Session {
    */
   contratos?: boolean;
   /**
+   * Permissão avulsa de abrir a aba de Manutenção (27/11/2026). Existe para a
+   * Erika e a Lucélia, que são `gerente_adm` — papel compartilhado com outras
+   * cinco adms que NÃO devem ver o setor, por isso não dá para vir do papel.
+   *
+   * Mesma ressalva das outras: opcional, e cookie antigo sem o campo fica SEM
+   * a permissão, que é o lado seguro.
+   */
+  manutencao?: boolean;
+  /**
    * Preenchido só quando um admin está "vendo como" um gerente — nesse caso
    * role/unidade/tipo/marketing acima JÁ são os do gerente (é assim que o
    * resto do app, sem saber de nada disso, escopa os dados certo sozinho).
@@ -84,6 +97,7 @@ interface ViewAsPayload {
    */
   ranking?: boolean;
   contratos?: boolean;
+  manutencao?: boolean;
 }
 
 export const SESSION_COOKIE = "bi_session";
@@ -144,6 +158,7 @@ function montarSessao(realToken: string | undefined, viewAsToken: string | undef
     // inclusive — senão o quadro de contratos aparece capado na simulação.
     ranking: viewAs.ranking ?? false,
     contratos: viewAs.contratos ?? false,
+    manutencao: viewAs.manutencao ?? false,
     verComo: {
       nome: viewAs.nome, unidade: viewAs.unidade, tipo: viewAs.tipo,
       role: viewAs.role ?? "gerente", unidades: viewAs.unidades ?? null,

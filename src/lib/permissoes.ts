@@ -69,9 +69,16 @@ function rotasPermitidas(s: Session): string[] | null {
   // (26/09/2026) — ela vê o quadro, mas não cria nem edita card: quem opera é
   // a Ana, e isso é decidido em @/lib/contratos, não aqui.
   if (s.role === "gerente_adm") {
-    return ["/fechamento", "/api/fechamento", "/contratos", "/api/contratos"];
+    const rotas = ["/fechamento", "/api/fechamento", "/contratos", "/api/contratos"];
+    // A Erika e a Lucélia cuidam também do setor de manutenção (27/11/2026).
+    // Entra pela permissão avulsa, não pelo papel: as outras cinco adms têm
+    // o mesmo papel e não devem ver o setor.
+    if (s.manutencao) rotas.push("/manutencao", "/api/manutencao");
+    return rotas;
   }
   if (s.role === "contratos") return ["/contratos", "/api/contratos"];
+  // O funcionário da manutenção vive só na aba dele.
+  if (s.role === "manutencao") return ["/manutencao", "/api/manutencao"];
   return null;
 }
 
@@ -87,6 +94,17 @@ function rotasPermitidas(s: Session): string[] | null {
  */
 const ROTAS_DIRETORIA = ["/ranking", "/api/ranking"];
 
+/**
+ * A aba de Manutenção é por lista de negação também: sem a permissão avulsa
+ * (ou o papel do executor), ninguém entra — nem gerente, nem diretora de
+ * vendas. Admin entra pelo papel, como no resto do BI.
+ */
+const ROTAS_MANUTENCAO = ["/manutencao", "/api/manutencao"];
+
+export function podeVerManutencao(s: Session): boolean {
+  return s.role === "admin" || s.manutencao === true || s.role === "manutencao";
+}
+
 /** Diretoria para efeito de ranking: admin, ou quem tem a permissão avulsa. */
 export function podeVerRanking(s: Session): boolean {
   return s.role === "admin" || s.ranking === true;
@@ -96,6 +114,7 @@ export function rotaPermitida(s: Session, pathname: string): boolean {
   // Compara o caminho inteiro pra "/fechamentos" não passar por "/fechamento".
   const combina = (r: string) => pathname === r || pathname.startsWith(r + "/");
   if (!podeVerRanking(s) && ROTAS_DIRETORIA.some(combina)) return false;
+  if (!podeVerManutencao(s) && ROTAS_MANUTENCAO.some(combina)) return false;
   const rotas = rotasPermitidas(s);
   return rotas === null || rotas.some(combina);
 }
@@ -104,6 +123,7 @@ export function rotaPermitida(s: Session, pathname: string): boolean {
 export function rotaInicial(s: Session): string {
   if (s.role === "gerente_adm") return "/fechamento";
   if (s.role === "contratos") return "/contratos";
+  if (s.role === "manutencao") return "/manutencao";
   return "/resumo";
 }
 
@@ -112,6 +132,7 @@ export function descricaoAcesso(s: Session): string {
   if (s.role === "admin") return "Acesso total";
   if (s.role === "gerente_adm") return "Administrativo";
   if (s.role === "contratos") return "Contratos";
+  if (s.role === "manutencao") return "Manutenção";
   if (s.tipo === "venda") return "Vendas";
   if (s.tipo === "locacao") return "Locação";
   return "";
