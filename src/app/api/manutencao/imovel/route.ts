@@ -38,28 +38,54 @@ export async function GET(req: NextRequest) {
    * Unidade: sai do departamento de quem captou o imóvel PARA LOCAÇÃO
    * (`locacao_venda = 'L'`), que é a unidade que administra o aluguel.
    *
+   * Sem captador de locação, cai no captador de VENDA (30/11/2026). Antes o
+   * campo simplesmente vinha vazio e a Erika ficava adivinhando — a ref 56125
+   * é cadastrada só para venda e foi o caso que levantou isto. O palpite vai
+   * marcado em `unidade_origem` para a tela poder avisar de onde veio.
+   *
    * ⚠️ `corretores.departamento_id` é a lotação de HOJE, não a da época da
    * captação — quem troca de unidade leva o histórico junto. Para esta tela
    * isso é aceitável (a OS é de agora), mas o campo fica editável na mão
    * justamente porque o palpite pode vir errado.
    */
   const captadores = (await sql`
-    SELECT c.departamento_id
+    SELECT ic.locacao_venda, c.departamento_id
     FROM imovel_captadores ic
     JOIN corretores c ON c.id = ic.corretor_id
-    WHERE ic.imovel_id = ${id} AND ic.locacao_venda = 'L'
-    ORDER BY ic.percentual DESC NULLS LAST
-    LIMIT 1
-  `) as { departamento_id: number | null }[];
+    WHERE ic.imovel_id = ${id} AND ic.locacao_venda IN ('L', 'V')
+    ORDER BY
+      -- locação primeiro; dentro de cada um, quem tem a maior fatia
+      CASE WHEN ic.locacao_venda = 'L' THEN 0 ELSE 1 END,
+      ic.percentual DESC NULLS LAST
+  `) as { locacao_venda: string; departamento_id: number | null }[];
 
-  const unidade = captadores.length ? unidadeDoDepartamento(captadores[0].departamento_id) : "";
+  const escolhido = captadores[0] ?? null;
+  const unidade = escolhido ? unidadeDoDepartamento(escolhido.departamento_id) : "";
+  const temCaptadorLocacao = captadores.some((c) => c.locacao_venda === "L");
+
+  /*
+   * O imóvel tem lado de locação? Três sinais, qualquer um serve: a finalidade
+   * do cadastro ("L" ou "LV"), uma situação de locação de verdade (0 e nulo
+   * não são situação) ou um captador de locação.
+   *
+   * Importa porque o setor é exclusivo de imóvel alugado: sem nenhum desses,
+   * é quase certo que a referência está errada.
+   */
+  const finalidade = String(imovel.locacao_venda ?? "").toUpperCase();
+  const temLocacao =
+    finalidade.includes("L") ||
+    Number(imovel.situacao_codigo_locacao) > 0 ||
+    temCaptadorLocacao;
 
   return NextResponse.json({
     ref: String(id),
     endereco: montarEndereco(imovel as unknown as ImovelEndereco),
     cidade: imovel.cidade ?? null,
     unidade: unidade || null,
+    /** "locacao" | "venda" | null — de onde a unidade foi deduzida. */
+    unidade_origem: escolhido ? (escolhido.locacao_venda === "L" ? "locacao" : "venda") : null,
     valor_locacao: imovel.valor_locacao ?? null,
+    tem_locacao: temLocacao,
     // 1 = disponível para locação, ou seja, NÃO está alugado. O serviço é
     // exclusivo de imóvel alugado, então vale um aviso na tela — aviso, não
     // bloqueio: imóvel entre inquilinos também precisa de reparo.

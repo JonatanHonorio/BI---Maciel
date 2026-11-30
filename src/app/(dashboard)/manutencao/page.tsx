@@ -659,7 +659,23 @@ function NovaOS({ funcionarios, onFechar, onCriou }: {
     if (!r.ok) { setAviso("Imóvel não encontrado com essa referência."); return; }
     const d = await r.json();
     setF((x) => ({ ...x, endereco: d.endereco ?? "", unidade: d.unidade ?? "" }));
-    setAviso(d.disponivel_para_alugar ? "Atenção: este imóvel está DISPONÍVEL para locação — não consta alugado." : "");
+
+    /*
+     * Avisos, do mais grave para o menos (30/11/2026). O primeiro é o que
+     * faltava: imóvel sem nenhum cadastro de locação não disparava aviso
+     * nenhum, só deixava a unidade vazia — e quem digitou ficava sem saber
+     * por quê. Nenhum deles bloqueia: são aviso, a Erika decide.
+     */
+    const avisos: string[] = [];
+    if (!d.tem_locacao) {
+      avisos.push("Este imóvel está cadastrado só para VENDA — confira a referência. O setor atende imóveis alugados.");
+    } else if (d.disponivel_para_alugar) {
+      avisos.push("Atenção: este imóvel está DISPONÍVEL para locação — não consta alugado.");
+    }
+    if (d.unidade && d.unidade_origem === "venda") {
+      avisos.push("A unidade veio do captador de venda, porque não há captador de locação. Confira.");
+    }
+    setAviso(avisos.join(" "));
   }
 
   async function salvar() {
