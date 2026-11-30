@@ -53,7 +53,8 @@ export async function POST(req: NextRequest) {
   // A lista de papéis aceitos fica no SQL: alvo fora dela nem é encontrado, e
   // por isso não há caminho para assinar um cookie de "ver como admin".
   const [alvo] = await sql`
-    SELECT nome, unidade, unidades, tipo, marketing, role, ranking, contratos FROM usuarios_bi
+    SELECT nome, unidade, unidades, tipo, marketing, role, ranking, contratos, manutencao
+    FROM usuarios_bi
     WHERE id = ${userId} AND role IN ('gerente', 'gerente_adm') AND ativo = true`;
   if (!alvo) {
     return NextResponse.json({ error: "gerente não encontrado" }, { status: 404 });
@@ -73,6 +74,11 @@ export async function POST(req: NextRequest) {
    *
    * `ranking` entra pelo mesmo motivo, antes que a próxima pessoa tropece na
    * metade que faltou.
+   *
+   * E a próxima pessoa fui eu: `manutencao` ficou de fora quando a aba nasceu
+   * (27/11/2026) e, em 30/11, "ver como Erika" mostrava o BI sem Manutenção
+   * enquanto ela, logada nela mesma, via a aba. Permissão avulsa nova TEM de
+   * ser acrescentada aqui também.
    */
   const simulado = {
     role: alvo.role as "gerente" | "gerente_adm",
@@ -82,6 +88,7 @@ export async function POST(req: NextRequest) {
     marketing: alvo.marketing,
     ranking: alvo.ranking === true,
     contratos: alvo.contratos === true,
+    manutencao: alvo.manutencao === true,
   };
 
   // O destino vai na resposta porque depende do papel simulado: a adm não pode
