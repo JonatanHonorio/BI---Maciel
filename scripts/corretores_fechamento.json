@@ -136,6 +136,11 @@
 
     { "_grupo": "Admitidos DEPOIS da curadoria de setembro/2026, acrescentados em 01/12/2026. A Lilian sentiu falta da Natane ao mandar o fechamento de novembro; a varredura de quem recebeu lead no mês mostrou que não era só ela. Entram aqui conforme o Jonatan confirma." },
     { "id": 1081, "nome": "Natane Talessa do Nascimento Souza", "obs": "Vendas Esplanada, admitida 13/10/2026. Pedido da Lilian no fechamento de novembro/2026 — 62 leads no mês." },
-    { "id": 878, "nome": "Marina Rodrigues Motta Oliveira", "obs": "Vendas Vista Verde. ⚠️ O cadastro dela tem data_demissao 06/01/2026, que é resquício do contrato antigo de RECEPÇÃO — ela saiu da recepção e virou corretora de vendas (confirmado pelo Jonatan em 01/12/2026). Está ativa e recebeu 23 leads em novembro. Nenhum filtro do BI usa data_demissao, só `ativo`, então a data velha não atrapalha em outro lugar." }
+    { "id": 878, "nome": "Marina Rodrigues Motta Oliveira", "obs": "Vendas Vista Verde. ⚠️ O cadastro dela tem data_demissao 06/01/2026, que é resquício do contrato antigo de RECEPÇÃO — ela saiu da recepção e virou corretora de vendas (confirmado pelo Jonatan em 01/12/2026). Está ativa e recebeu 23 leads em novembro. Nenhum filtro do BI usa data_demissao, só `ativo`, então a data velha não atrapalha em outro lugar." },
+    { "id": 1073, "nome": "Wesley Iam Ribeiro Santos Maestrello", "obs": "Vendas Satélite, admitido 02/10/2026. 266 leads em novembro/2026 — o maior volume de quem estava fora da lista." },
+    { "id": 1053, "nome": "Davidson Santana Teofilo", "obs": "Vendas Esplanada, admitido 20/08/2026. 49 leads em novembro/2026." },
+    { "id": 1085, "nome": "Ingrid Rodrigues Bernades", "obs": "Vendas Satélite, admitida 13/10/2026. 23 leads em novembro/2026." },
+    { "id": 1087, "nome": "Edizia Custódio da Silva", "obs": "Venda Aquarius, admitida 14/10/2026. 15 leads em novembro/2026." },
+    { "id": 214, "nome": "Marcos Guimarães", "obs": "Vendas Urbanova. NÃO é admissão nova — está na casa desde 01/11/2022 e simplesmente ficou de fora da curadoria de setembro/2026. 51 leads em novembro." }
   ]
 }
