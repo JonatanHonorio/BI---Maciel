@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { podeAcessarPeriodo, podeLancarComissao } from "@/lib/permissoes";
+import { lerDinheiro } from "@/lib/format";
 
 /**
  * Corrige o VALOR e a COMISSÃO de um negócio já lançado, sem tocar no rateio.
@@ -47,11 +48,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   const body = (await req.json()) as { valor?: number | string | null; comissao?: number | string | null };
+  /*
+   * O campo pode chegar como texto digitado à mão — "150.000,00" é o jeito
+   * normal de escrever dinheiro aqui. Antes a tela mandava `Number(...)` e um
+   * número nesse formato virava NaN; como `JSON.stringify` grava NaN como
+   * `null`, a rota lia "apagar" e zerava o campo respondendo ok (01/12/2026,
+   * Dutra 11/2026). Agora quem não dá para ler vira NaN de propósito e sai
+   * como erro 400 — apagar só acontece com null ou "" explícitos.
+   */
   const numero = (v: unknown, atual: string | null) => {
     if (v === undefined) return atual === null ? null : Number(atual);
     if (v === null || v === "") return null;
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? n : NaN;
+    const n = lerDinheiro(v);
+    return n != null && n >= 0 ? n : NaN;
   };
   const valor = numero(body.valor, linha.valor);
   const comissao = numero(body.comissao, linha.comissao);

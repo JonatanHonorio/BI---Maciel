@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { Plus, Send, Download, Lock, Unlock, Ban } from "lucide-react";
 import DataTable from "@/components/DataTable";
 import FechamentoForm from "@/components/FechamentoForm";
-import { fmtMoney } from "@/lib/format";
+import { fmtMoney, lerDinheiro } from "@/lib/format";
 
 // corretor_id vem nulo quando a linha foi gravada com nome digitado (pessoa
 // fora do cadastro do Kurole) — o `nome` já chega resolvido pela API.
@@ -75,8 +75,8 @@ const dataOuTraco = (v: unknown) => (v ? fmtDataISO(v as string) : "—");
  */
 const TAXA_COMISSAO_VENDA = 0.06;
 const valorPelaComissao = (comissao: string) => {
-  const c = Number(comissao);
-  if (!comissao.trim() || !Number.isFinite(c) || c <= 0) return "";
+  const c = lerDinheiro(comissao);
+  if (c == null || c <= 0) return "";
   return String(Math.round((c / TAXA_COMISSAO_VENDA) * 100) / 100);
 };
 
@@ -308,9 +308,15 @@ export default function FechamentoPage() {
      * traço. Em venda a comissão é o pool do rateio, então sem ela o negócio
      * fica sem nada a distribuir e some das contas de repasse.
      */
-    const corpo: Record<string, number> = {};
-    if (correcao.valor !== "") corpo.valor = Number(correcao.valor);
-    if (correcao.comissao !== "") corpo.comissao = Number(correcao.comissao);
+    /*
+     * Vai o TEXTO como foi digitado, não `Number(...)`: "150.000,00" virava
+     * NaN, e `JSON.stringify` grava NaN como null — a rota lia "apagar" e
+     * zerava o campo (01/12/2026, Dutra 11/2026). Quem lê o formato
+     * brasileiro é o servidor, que recusa o que não der para ler.
+     */
+    const corpo: Record<string, string> = {};
+    if (correcao.valor.trim() !== "") corpo.valor = correcao.valor;
+    if (correcao.comissao.trim() !== "") corpo.comissao = correcao.comissao;
     await chamar(
       `/api/fechamento/negocios/${negocioId}/valores`,
       {
@@ -430,7 +436,8 @@ export default function FechamentoPage() {
               {n.comissao !== null && (() => {
                 const daRegra = valorPelaComissao(correcao.comissao);
                 if (!daRegra) return null;
-                const bate = Math.abs(Number(correcao.valor) - Number(daRegra)) < 0.01;
+                const digitado = lerDinheiro(correcao.valor);
+                const bate = digitado != null && Math.abs(digitado - Number(daRegra)) < 0.01;
                 return bate ? (
                   <p className="mt-0.5 text-[10px] text-gray-400">= comissão ÷ 6%</p>
                 ) : (
@@ -449,16 +456,26 @@ export default function FechamentoPage() {
                 <label className="block text-[10px] uppercase tracking-wide text-gray-500">Comissão</label>
                 <input
                   value={correcao.comissao}
-                  onChange={(e) =>
-                    // O valor acompanha a comissão, como no lançamento. Ele
-                    // continua editável: se a adm digitar depois, o que ela
-                    // escreveu manda — há venda com taxa fora dos 6%.
+                  onChange={(e) => {
+                    /*
+                     * O valor acompanha a comissão, como no lançamento — mas
+                     * só enquanto ninguém mexeu nele. Se o que está no campo
+                     * não é mais a conta da comissão anterior, foi digitado à
+                     * mão e manda (há venda com taxa fora dos 6%).
+                     *
+                     * Antes acompanhava sempre, e a ordem decidia: corrigir o
+                     * valor e depois ajustar a comissão jogava fora o número
+                     * digitado, sem avisar (01/12/2026).
+                     */
+                    const anterior = valorPelaComissao(correcao.comissao);
+                    const naMao = correcao.valor.trim() !== "" && correcao.valor !== anterior;
+                    const novo = valorPelaComissao(e.target.value);
                     setCorrecao({
                       ...correcao,
                       comissao: e.target.value,
-                      valor: valorPelaComissao(e.target.value) || correcao.valor,
-                    })
-                  }
+                      valor: naMao || !novo ? correcao.valor : novo,
+                    });
+                  }}
                   inputMode="decimal"
                   className="w-36 rounded border border-gray-300 px-2 py-1.5 text-xs tabular-nums"
                 />
