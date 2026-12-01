@@ -412,9 +412,35 @@ function Painel({
   const [erro, setErro] = useState("");
   const [form, setForm] = useState<Record<string, string>>({});
 
+  /**
+   * Histórico. Recarrega a cada ação (`recarga`) — antes ficava preso no que
+   * tinha sido lido ao abrir o painel, então quem agendava pelo celular via
+   * "Sem movimentação" logo depois de agendar e achava que não tinha salvo.
+   *
+   * E agora trata falha: sem o `r.ok`, uma resposta 500 caía no `r.json()` de
+   * corpo vazio e estourava uma promise não capturada, deixando a lista vazia
+   * como se não houvesse histórico. Falhou, diz que falhou.
+   */
+  const [recarga, setRecarga] = useState(0);
+  const [historicoFalhou, setHistoricoFalhou] = useState(false);
+
   useEffect(() => {
-    fetch(`/api/manutencao/${os.id}`).then((r) => r.json()).then((d) => setEventos(d.eventos ?? []));
-  }, [os.id]);
+    let vivo = true;
+    (async () => {
+      try {
+        const r = await fetch(`/api/manutencao/${os.id}`);
+        if (!vivo) return;
+        if (!r.ok) { setHistoricoFalhou(true); return; }
+        const d = await r.json();
+        if (!vivo) return;
+        setEventos(d.eventos ?? []);
+        setHistoricoFalhou(false);
+      } catch {
+        if (vivo) setHistoricoFalhou(true);
+      }
+    })();
+    return () => { vivo = false; };
+  }, [os.id, recarga]);
 
   const campo = (k: string, padrao = "") => form[k] ?? padrao;
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -429,6 +455,7 @@ function Painel({
     setSalvando(false);
     if (!r.ok) { setErro((await r.json().catch(() => ({}))).error ?? "Não consegui salvar."); return; }
     setForm({});
+    setRecarga((n) => n + 1);
     onMudou();
   }
 
@@ -482,14 +509,26 @@ function Painel({
         <div className="space-y-3 border-t border-zinc-200 pt-4">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Próximo passo</h3>
 
-          {os.status === "solicitada" && opera && (
+          {/*
+            O executor também agenda (01/12/2026): em parte dos serviços é ele
+            quem combina a visita com o inquilino. Sem isso a OS recém-aberta
+            não lhe oferecia ação nenhuma e ele ficava preso na primeira fase.
+            O seletor de "quem vai" continua só para o administrativo — ele
+            marca a própria visita, não repassa a OS.
+          */}
+          {os.status === "solicitada" && (
             <Acao titulo="Marcar a visita do orçamento">
               <input type="datetime-local" value={campo("orcamento_em")} onChange={(e) => set("orcamento_em", e.target.value)} className="input" />
-              <select value={campo("funcionario_id", String(os.funcionario_id ?? ""))} onChange={(e) => set("funcionario_id", e.target.value)} className="input">
-                <option value="">Quem vai —</option>
-                {funcionarios.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
-              </select>
-              <Botao onClick={() => agir("agendar_orcamento", { orcamento_em: campo("orcamento_em"), funcionario_id: campo("funcionario_id") })} salvando={salvando}>
+              {opera && (
+                <select value={campo("funcionario_id", String(os.funcionario_id ?? ""))} onChange={(e) => set("funcionario_id", e.target.value)} className="input">
+                  <option value="">Quem vai —</option>
+                  {funcionarios.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+                </select>
+              )}
+              <Botao onClick={() => agir("agendar_orcamento", {
+                orcamento_em: campo("orcamento_em"),
+                ...(opera ? { funcionario_id: campo("funcionario_id") } : {}),
+              })} salvando={salvando}>
                 Agendar
               </Botao>
             </Acao>
@@ -521,7 +560,8 @@ function Painel({
 
           {os.status === "execucao_agendada" && (
             <>
-              {opera && !os.execucao_em && (
+              {/* Idem: aprovado o orçamento, o executor também pode marcar o dia. */}
+              {!os.execucao_em && (
                 <Acao titulo="Marcar a execução">
                   <input type="datetime-local" value={campo("execucao_em")} onChange={(e) => set("execucao_em", e.target.value)} className="input" />
                   <Botao onClick={() => agir("agendar_execucao", { execucao_em: campo("execucao_em") })} salvando={salvando}>Agendar</Botao>
@@ -595,7 +635,11 @@ function Painel({
                 </span>
               </li>
             ))}
-            {eventos.length === 0 && <li className="text-zinc-400">Sem movimentação.</li>}
+            {eventos.length === 0 && (
+              <li className={historicoFalhou ? "text-rose-600" : "text-zinc-400"}>
+                {historicoFalhou ? "Não consegui carregar o histórico." : "Sem movimentação."}
+              </li>
+            )}
           </ol>
         </div>
       </div>

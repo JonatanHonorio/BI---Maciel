@@ -17,8 +17,20 @@ type Acao =
   | "editar" | "agendar_orcamento" | "lancar_orcamento" | "aprovar" | "reprovar"
   | "agendar_execucao" | "executar" | "receber" | "cancelar" | "arquivar";
 
-/** Quem pode disparar cada ação. O executor mexe só nas duas do campo. */
-const DO_EXECUTOR: Acao[] = ["lancar_orcamento", "executar"];
+/**
+ * Quem pode disparar cada ação. O executor mexe só no que é de campo.
+ *
+ * As duas de agenda entraram em 01/12/2026: o Emilton ficou preso na primeira
+ * fase durante o treinamento, porque uma OS recém-aberta só oferecia "marcar
+ * a visita do orçamento" e isso era exclusivo do administrativo. Em parte dos
+ * serviços é ele quem combina a visita direto com o inquilino.
+ *
+ * Ele agenda, mas NÃO reatribui: a tela não manda `funcionario_id` quando
+ * quem age é o executor, então ele não consegue jogar a OS para outra pessoa.
+ */
+const DO_EXECUTOR: Acao[] = [
+  "agendar_orcamento", "lancar_orcamento", "agendar_execucao", "executar",
+];
 
 const texto = (v: unknown) => {
   const t = String(v ?? "").trim();
