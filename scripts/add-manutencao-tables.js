@@ -125,5 +125,19 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   await pool.query(`ALTER TABLE usuarios_bi ADD COLUMN IF NOT EXISTS manutencao BOOLEAN NOT NULL DEFAULT false`);
   console.log("ok: usuarios_bi.manutencao");
 
+  /*
+   * Número do contrato de locação (01/12/2026, pedido da Erika). No card ela
+   * quer ver o CONTRATO, não a referência do imóvel — é por contrato que o
+   * administrativo conversa com o inquilino.
+   *
+   * A referência continua existindo e continua sendo o que o formulário pede
+   * primeiro: é ela que preenche endereço e unidade sozinha. O contrato vem
+   * junto quando o imóvel tem um card no Kanban de contratos; fora disso, a
+   * Erika digita.
+   */
+  await pool.query(`ALTER TABLE manutencao_os ADD COLUMN IF NOT EXISTS contrato VARCHAR(30)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_manut_contrato ON manutencao_os(contrato)`);
+  console.log("ok: manutencao_os.contrato");
+
   await pool.end();
 })().catch((e) => { console.error(e); process.exit(1); });

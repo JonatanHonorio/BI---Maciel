@@ -59,6 +59,20 @@ export async function GET(req: NextRequest) {
       ic.percentual DESC NULLS LAST
   `) as { locacao_venda: string; departamento_id: number | null }[];
 
+  /*
+   * Número do contrato de locação (01/12/2026). Vem do Kanban de contratos,
+   * que é o único lugar do BI que liga imóvel a número de CT — o dump do
+   * Kurole não traz contrato de locação. Só existe para quem passou pelo
+   * Kanban (de 25/09/2026 em diante), então na maior parte dos imóveis vem
+   * vazio e a Erika digita. Pega o mais recente que não foi arquivado.
+   */
+  const [ct] = (await sql`
+    SELECT contrato FROM contratos
+    WHERE imovel_id = ${id} AND tipo = 'locacao' AND arquivado = false
+      AND contrato IS NOT NULL AND TRIM(contrato) <> ''
+    ORDER BY criado_em DESC LIMIT 1
+  `) as { contrato: string }[];
+
   const escolhido = captadores[0] ?? null;
   const unidade = escolhido ? unidadeDoDepartamento(escolhido.departamento_id) : "";
   const temCaptadorLocacao = captadores.some((c) => c.locacao_venda === "L");
@@ -79,6 +93,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ref: String(id),
+    contrato: ct?.contrato ?? null,
     endereco: montarEndereco(imovel as unknown as ImovelEndereco),
     cidade: imovel.cidade ?? null,
     unidade: unidade || null,

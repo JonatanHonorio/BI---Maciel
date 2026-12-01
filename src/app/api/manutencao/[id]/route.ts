@@ -29,7 +29,7 @@ type Acao =
  * quem age é o executor, então ele não consegue jogar a OS para outra pessoa.
  */
 const DO_EXECUTOR: Acao[] = [
-  "agendar_orcamento", "lancar_orcamento", "agendar_execucao", "executar",
+  "agendar_orcamento", "lancar_orcamento", "aprovar", "agendar_execucao", "executar",
 ];
 
 const texto = (v: unknown) => {
@@ -114,6 +114,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       await sql`
         UPDATE manutencao_os SET
           imovel_ref = ${texto(b.imovel_ref) ?? os.imovel_ref},
+          contrato = ${texto(b.contrato)},
           endereco = ${texto(b.endereco)},
           unidade = ${texto(b.unidade)},
           inquilino_nome = ${texto(b.inquilino_nome)},

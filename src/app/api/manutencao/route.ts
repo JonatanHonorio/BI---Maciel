@@ -45,6 +45,7 @@ export async function GET(req: NextRequest) {
        AND (${ate}::date IS NULL OR o.criado_em < ${ate}::date + 1)
        AND (${busca}::text IS NULL
             OR o.imovel_ref ILIKE '%' || ${busca}::text || '%'
+            OR o.contrato ILIKE '%' || ${busca}::text || '%'
             OR o.endereco ILIKE '%' || ${busca}::text || '%'
             OR o.inquilino_nome ILIKE '%' || ${busca}::text || '%'
             OR o.descricao ILIKE '%' || ${busca}::text || '%')
@@ -150,12 +151,12 @@ export async function POST(req: NextRequest) {
 
   const [os] = (await sql`
     INSERT INTO manutencao_os
-      (imovel_ref, endereco, unidade, inquilino_nome, inquilino_telefone,
+      (imovel_ref, contrato, endereco, unidade, inquilino_nome, inquilino_telefone,
        categoria, descricao, prioridade, funcionario_id, criado_por)
     VALUES
-      (${ref}, ${texto(b.endereco)}, ${texto(b.unidade)}, ${texto(b.inquilino_nome)},
-       ${texto(b.inquilino_telefone)}, ${categoria}, ${descricao}, ${prioridade},
-       ${funcionarioId}, ${session.id})
+      (${ref}, ${texto(b.contrato)}, ${texto(b.endereco)}, ${texto(b.unidade)},
+       ${texto(b.inquilino_nome)}, ${texto(b.inquilino_telefone)}, ${categoria},
+       ${descricao}, ${prioridade}, ${funcionarioId}, ${session.id})
     RETURNING *
   `) as Record<string, unknown>[];
 

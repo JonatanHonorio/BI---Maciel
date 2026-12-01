@@ -18,7 +18,7 @@ import { fmtMoney } from "@/lib/format";
  */
 
 type OS = {
-  id: number; imovel_ref: string; endereco: string | null; unidade: string | null;
+  id: number; imovel_ref: string; contrato: string | null; endereco: string | null; unidade: string | null;
   inquilino_nome: string | null; inquilino_telefone: string | null;
   categoria: string | null; descricao: string; status: StatusId; prioridade: string;
   funcionario_id: number | null; funcionario_nome: string | null;
@@ -66,6 +66,15 @@ const paraInput = (v: string | null) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 const hojeISO = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * Como a OS se chama na tela (01/12/2026, pedido da Erika): pelo NÚMERO DO
+ * CONTRATO, que é por onde o administrativo conversa com o inquilino. A
+ * referência do imóvel continua existindo — é ela que preenche o endereço
+ * sozinha — mas só aparece quando ainda não há contrato lançado.
+ */
+const rotulo = (os: { contrato: string | null; imovel_ref: string }) =>
+  os.contrato?.trim() ? `CT ${os.contrato.trim()}` : `Ref. ${os.imovel_ref}`;
 
 export default function ManutencaoPage() {
   const [dados, setDados] = useState<Dados | null>(null);
@@ -235,7 +244,7 @@ function Cartao({ os, onAbrir }: { os: OS; onAbrir: (id: number) => void }) {
       className="w-full rounded-lg border border-zinc-200 bg-white p-3 text-left hover:border-zinc-400"
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="font-medium text-sm text-zinc-900">Ref. {os.imovel_ref}</span>
+        <span className="font-medium text-sm text-zinc-900">{rotulo(os)}</span>
         {os.prioridade === "urgente" && (
           <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">URGENTE</span>
         )}
@@ -342,7 +351,7 @@ function Agenda({ ordens, onAbrir }: { ordens: OS[]; onAbrir: (id: number) => vo
                   {c.tipo}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-zinc-900">Ref. {c.os.imovel_ref} · {c.os.descricao}</span>
+                  <span className="block truncate text-sm text-zinc-900">{rotulo(c.os)} · {c.os.descricao}</span>
                   <span className="block truncate text-xs text-zinc-500">{c.os.endereco}</span>
                 </span>
                 <span className="hidden shrink-0 text-xs text-zinc-500 sm:block">{c.os.funcionario_nome ?? "sem responsável"}</span>
@@ -380,7 +389,7 @@ function ListaExecutor({ ordens, onAbrir }: { ordens: OS[]; onAbrir: (id: number
               <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">URGENTE</span>
             )}
           </div>
-          <div className="mt-2 font-medium text-zinc-900">Ref. {o.imovel_ref}</div>
+          <div className="mt-2 font-medium text-zinc-900">{rotulo(o)}</div>
           <div className="text-sm text-zinc-600">{o.endereco}</div>
           <p className="mt-2 text-sm text-zinc-800">{o.descricao}</p>
           {(o.execucao_em || o.orcamento_em) && (
@@ -472,7 +481,7 @@ function Painel({
             <span className={`rounded border px-2 py-0.5 text-[11px] font-medium ${CORES[os.status]}`}>
               {STATUS_LABEL[os.status]}
             </span>
-            <h2 className="mt-2 text-lg font-semibold text-zinc-900">OS {os.id} · Ref. {os.imovel_ref}</h2>
+            <h2 className="mt-2 text-lg font-semibold text-zinc-900">OS {os.id} · {rotulo(os)}</h2>
             <p className="text-sm text-zinc-500">{os.endereco}</p>
           </div>
           <button onClick={onFechar} className="rounded p-1 text-zinc-400 hover:bg-zinc-100"><X className="w-5 h-5" /></button>
@@ -482,6 +491,8 @@ function Painel({
           <Info rotulo="Serviço" valor={os.descricao} span />
           <Info rotulo="Categoria" valor={os.categoria} />
           <Info rotulo="Unidade" valor={os.unidade} />
+          {/* A ref não some: ela é o que liga a OS ao cadastro do imóvel. */}
+          <Info rotulo="Ref. do imóvel" valor={os.imovel_ref} />
           <Info rotulo="Inquilino" valor={os.inquilino_nome} />
           <Info rotulo="Telefone" valor={os.inquilino_telefone} />
           <Info rotulo="Responsável" valor={os.funcionario_nome} />
@@ -545,16 +556,23 @@ function Painel({
             </Acao>
           )}
 
-          {os.status === "aguardando_aprovacao" && opera && (
+          {/*
+            Aprovar também é do executor (01/12/2026): há serviços que ele
+            combina direto com o inquilino, sem passar pelo proprietário.
+            Reprovar continua só do administrativo.
+          */}
+          {os.status === "aguardando_aprovacao" && (
             <>
               <Acao titulo="Orçamento aprovado — marcar a execução">
                 <input type="datetime-local" value={campo("execucao_em")} onChange={(e) => set("execucao_em", e.target.value)} className="input" />
                 <Botao onClick={() => agir("aprovar", { execucao_em: campo("execucao_em") })} salvando={salvando}>Aprovar</Botao>
               </Acao>
+              {opera && (
               <Acao titulo="Orçamento reprovado" tom="rose">
                 <input placeholder="Motivo" value={campo("motivo")} onChange={(e) => set("motivo", e.target.value)} className="input" />
                 <Botao tom="rose" onClick={() => agir("reprovar", { motivo: campo("motivo") })} salvando={salvando}>Reprovar</Botao>
               </Acao>
+              )}
             </>
           )}
 
@@ -708,7 +726,14 @@ function NovaOS({ funcionarios, onFechar, onCriou }: {
     const r = await fetch("/api/manutencao/imovel?ref=" + encodeURIComponent(ref));
     if (!r.ok) { setAviso("Imóvel não encontrado com essa referência."); return; }
     const d = await r.json();
-    setF((x) => ({ ...x, endereco: d.endereco ?? "", unidade: d.unidade ?? "" }));
+    setF((x) => ({
+      ...x,
+      endereco: d.endereco ?? "",
+      unidade: d.unidade ?? "",
+      // só preenche o contrato se o imóvel tiver um no Kanban; não apaga o
+      // que a Erika já tiver digitado à mão.
+      contrato: d.contrato ?? x.contrato ?? "",
+    }));
 
     /*
      * Avisos, do mais grave para o menos (30/11/2026). O primeiro é o que
@@ -753,6 +778,9 @@ function NovaOS({ funcionarios, onFechar, onCriou }: {
           {aviso && <p className="rounded bg-amber-50 p-2 text-xs text-amber-800">{aviso}</p>}
           <Campo rotulo="Endereço"><input value={f.endereco ?? ""} onChange={(e) => set("endereco", e.target.value)} /></Campo>
           <Campo rotulo="Unidade"><input value={f.unidade ?? ""} onChange={(e) => set("unidade", e.target.value)} /></Campo>
+          <Campo rotulo="Nº do contrato de locação">
+            <input value={f.contrato ?? ""} onChange={(e) => set("contrato", e.target.value)} placeholder="Ex.: 4546 — vem sozinho quando o imóvel tem contrato no BI" />
+          </Campo>
           <div className="grid grid-cols-2 gap-3">
             <Campo rotulo="Inquilino"><input value={f.inquilino_nome ?? ""} onChange={(e) => set("inquilino_nome", e.target.value)} /></Campo>
             <Campo rotulo="Telefone"><input value={f.inquilino_telefone ?? ""} onChange={(e) => set("inquilino_telefone", e.target.value)} /></Campo>

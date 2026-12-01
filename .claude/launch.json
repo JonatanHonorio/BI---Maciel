@@ -3,17 +3,16 @@
   "configurations": [
     {
       "name": "bi-maciel",
-      "runtimeExecutable": "npx",
+      "runtimeExecutable": "node",
       "runtimeArgs": [
-        "next",
+        "--dns-result-order=ipv4first",
+        "node_modules/next/dist/bin/next",
         "dev",
         "-p",
         "3001"
       ],
       "port": 3001,
-      "env": {
-        "NODE_OPTIONS": "--dns-result-order=ipv4first"
-      }
+      "_nota": "A flag de DNS vai no proprio binario do node: o campo env do launch.json nao e aplicado pelo preview, e sem ipv4first o dev server estoura ConnectTimeout ao falar com o Neon por IPv6."
     }
   ]
 }
