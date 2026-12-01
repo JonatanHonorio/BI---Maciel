@@ -25,11 +25,17 @@ type Acao =
  * a visita do orçamento" e isso era exclusivo do administrativo. Em parte dos
  * serviços é ele quem combina a visita direto com o inquilino.
  *
- * Ele agenda, mas NÃO reatribui: a tela não manda `funcionario_id` quando
- * quem age é o executor, então ele não consegue jogar a OS para outra pessoa.
+ * `aprovar` e `reprovar` vieram junto, no mesmo dia: nesses serviços a resposta
+ * do inquilino chega na frente dele, e quem ouve o "sim" ouve também o "não".
+ *
+ * O que continua fora: `receber` (dinheiro é do administrativo), `cancelar`,
+ * `arquivar` e `editar`. Ele também NÃO reatribui — a tela não manda
+ * `funcionario_id` quando quem age é o executor, então ele não consegue jogar
+ * a OS para outra pessoa.
  */
 const DO_EXECUTOR: Acao[] = [
-  "agendar_orcamento", "lancar_orcamento", "aprovar", "agendar_execucao", "executar",
+  "agendar_orcamento", "lancar_orcamento", "aprovar", "reprovar",
+  "agendar_execucao", "executar",
 ];
 
 const texto = (v: unknown) => {
@@ -98,7 +104,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   const opera = podeOperarManutencao(session);
   if (!opera && !DO_EXECUTOR.includes(acao)) {
     return NextResponse.json(
-      { error: "Você pode lançar o orçamento e registrar o serviço feito. O resto é com o administrativo." },
+      { error: "Você cuida da agenda, do orçamento e do serviço feito. Receber, cancelar e alterar a OS é com o administrativo." },
       { status: 403 }
     );
   }

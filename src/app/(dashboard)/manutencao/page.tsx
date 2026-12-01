@@ -557,9 +557,11 @@ function Painel({
           )}
 
           {/*
-            Aprovar também é do executor (01/12/2026): há serviços que ele
-            combina direto com o inquilino, sem passar pelo proprietário.
-            Reprovar continua só do administrativo.
+            Aprovar e reprovar são dos dois lados (01/12/2026): há serviços
+            que o executor combina direto com o inquilino, sem passar pelo
+            proprietário — e quem recebe o "sim" na hora também recebe o
+            "não". Deixar só o aprovar com ele obrigaria o administrativo a
+            fechar a OS que o inquilino já recusou na frente dele.
           */}
           {os.status === "aguardando_aprovacao" && (
             <>
@@ -567,12 +569,10 @@ function Painel({
                 <input type="datetime-local" value={campo("execucao_em")} onChange={(e) => set("execucao_em", e.target.value)} className="input" />
                 <Botao onClick={() => agir("aprovar", { execucao_em: campo("execucao_em") })} salvando={salvando}>Aprovar</Botao>
               </Acao>
-              {opera && (
               <Acao titulo="Orçamento reprovado" tom="rose">
                 <input placeholder="Motivo" value={campo("motivo")} onChange={(e) => set("motivo", e.target.value)} className="input" />
                 <Botao tom="rose" onClick={() => agir("reprovar", { motivo: campo("motivo") })} salvando={salvando}>Reprovar</Botao>
               </Acao>
-              )}
             </>
           )}
 
