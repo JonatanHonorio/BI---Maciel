@@ -37,6 +37,38 @@ export async function GET(req: NextRequest) {
     (i.locacao_venda LIKE '%L%' AND i.situacao_codigo_locacao = 1)
   )`;
 
+  /*
+   * QUEM RESPONDE POR UM IMÓVEL PARADO — só quem captou a finalidade que está
+   * NO AR (01/12/2026).
+   *
+   * O imóvel pode ter duas captações, uma de locação e uma de venda, com
+   * donos diferentes. Antes a consulta pegava um captador qualquer, ordenando
+   * por percentual e data sem olhar a finalidade — e cobrava a pessoa errada.
+   *
+   * O caso que mostrou isto foi a ref 300: locação da Cecília (captada em
+   * 2024, situação 25, ou seja FORA do ar) e venda da Secretaria Comercial
+   * (2026, situação 1, no ar). O anúncio parado é o de venda; a lista
+   * aparecia no BI da Cecília.
+   *
+   * E fechava a armadilha o fato de a Secretaria Comercial estar em
+   * IDS_DIRETORIA: removida da disputa na visão de gerente, sobrava só a
+   * Cecília e o imóvel caía no colo dela por eliminação. Agora, se o captador
+   * da finalidade no ar é da diretoria, o imóvel fica SEM captador — que é a
+   * verdade — em vez de ser debitado de alguém de outra vertical.
+   *
+   * ⚠️ O Kurole guarda UMA data de atualização por imóvel, não uma por
+   * captação: não dá para dizer "a locação está em dia e a venda não". O que
+   * dá, e é o que isto faz, é cobrar a pessoa certa.
+   *
+   * `removido_em IS NULL` entra junto para casar com o escopo `doTime` logo
+   * acima, que já ignorava captação apagada — sem isso o imóvel entrava pelo
+   * time certo e saía atribuído a um captador que não existe mais.
+   */
+  const captouAFinalidadeNoAr = sql`(
+    (ic.locacao_venda = 'V' AND im.locacao_venda LIKE '%V%' AND im.situacao_codigo_venda = 1) OR
+    (ic.locacao_venda = 'L' AND im.locacao_venda LIKE '%L%' AND im.situacao_codigo_locacao = 1)
+  )`;
+
 
   /*
    * "Mais visitados no site" e "visitas por dia" saíram em 28/09/2026: a
@@ -87,10 +119,13 @@ export async function GET(req: NextRequest) {
 
   const desatualizadosRaw = await sql`
     WITH captador_principal AS (
-      SELECT DISTINCT ON (imovel_id) imovel_id, corretor_id
-      FROM imovel_captadores
-      WHERE corretor_id != ALL(${idsExcluirDiretoria})
-      ORDER BY imovel_id, percentual DESC NULLS LAST, data DESC NULLS LAST
+      SELECT DISTINCT ON (ic.imovel_id) ic.imovel_id, ic.corretor_id
+      FROM imovel_captadores ic
+      JOIN imoveis im ON im.id = ic.imovel_id
+      WHERE ic.corretor_id != ALL(${idsExcluirDiretoria})
+        AND ic.removido_em IS NULL
+        AND ${captouAFinalidadeNoAr}
+      ORDER BY ic.imovel_id, ic.percentual DESC NULLS LAST, ic.data DESC NULLS LAST
     )
     SELECT i.id,
       -- imoveis.codigo está gravado como "0" na maioria das linhas (ver
@@ -122,10 +157,13 @@ export async function GET(req: NextRequest) {
   // busca todos os departamento_id que batem no filtro, sem o LIMIT.
   const departamentosDesatualizados = await sql`
     WITH captador_principal AS (
-      SELECT DISTINCT ON (imovel_id) imovel_id, corretor_id
-      FROM imovel_captadores
-      WHERE corretor_id != ALL(${idsExcluirDiretoria})
-      ORDER BY imovel_id, percentual DESC NULLS LAST, data DESC NULLS LAST
+      SELECT DISTINCT ON (ic.imovel_id) ic.imovel_id, ic.corretor_id
+      FROM imovel_captadores ic
+      JOIN imoveis im ON im.id = ic.imovel_id
+      WHERE ic.corretor_id != ALL(${idsExcluirDiretoria})
+        AND ic.removido_em IS NULL
+        AND ${captouAFinalidadeNoAr}
+      ORDER BY ic.imovel_id, ic.percentual DESC NULLS LAST, ic.data DESC NULLS LAST
     )
     SELECT cp.corretor_id, u.departamento_id AS dep_captador
     FROM imoveis i
