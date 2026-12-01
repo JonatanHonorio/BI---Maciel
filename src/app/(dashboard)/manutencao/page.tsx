@@ -644,7 +644,13 @@ function Botao({ children, onClick, salvando, tom }: {
 function NovaOS({ funcionarios, onFechar, onCriou }: {
   funcionarios: { id: number; nome: string }[]; onFechar: () => void; onCriou: () => void;
 }) {
-  const [f, setF] = useState<Record<string, string>>({ prioridade: "normal" });
+  // Com um único prestador ativo, o responsável já vem escolhido (o servidor
+  // faz o mesmo ao gravar). Calculado no estado inicial, e não num efeito,
+  // para não disparar renderização em cascata.
+  const [f, setF] = useState<Record<string, string>>(() => ({
+    prioridade: "normal",
+    funcionario_id: funcionarios.length === 1 ? String(funcionarios[0].id) : "",
+  }));
   const [aviso, setAviso] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);

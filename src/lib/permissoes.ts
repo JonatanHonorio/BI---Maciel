@@ -77,8 +77,12 @@ function rotasPermitidas(s: Session): string[] | null {
     return rotas;
   }
   if (s.role === "contratos") return ["/contratos", "/api/contratos"];
-  // O funcionário da manutenção vive só na aba dele.
-  if (s.role === "manutencao") return ["/manutencao", "/api/manutencao"];
+  // O prestador que executa e as auxiliares que abrem OS vivem só na aba de
+  // Manutenção. O que muda entre eles é o que podem fazer LÁ DENTRO, decidido
+  // em @/lib/manutencao, não aqui.
+  if (s.role === "manutencao" || s.role === "manutencao_adm") {
+    return ["/manutencao", "/api/manutencao"];
+  }
   return null;
 }
 
@@ -102,7 +106,8 @@ const ROTAS_DIRETORIA = ["/ranking", "/api/ranking"];
 const ROTAS_MANUTENCAO = ["/manutencao", "/api/manutencao"];
 
 export function podeVerManutencao(s: Session): boolean {
-  return s.role === "admin" || s.manutencao === true || s.role === "manutencao";
+  return s.role === "admin" || s.manutencao === true
+    || s.role === "manutencao" || s.role === "manutencao_adm";
 }
 
 /** Diretoria para efeito de ranking: admin, ou quem tem a permissão avulsa. */
@@ -123,7 +128,7 @@ export function rotaPermitida(s: Session, pathname: string): boolean {
 export function rotaInicial(s: Session): string {
   if (s.role === "gerente_adm") return "/fechamento";
   if (s.role === "contratos") return "/contratos";
-  if (s.role === "manutencao") return "/manutencao";
+  if (s.role === "manutencao" || s.role === "manutencao_adm") return "/manutencao";
   return "/resumo";
 }
 
@@ -132,7 +137,8 @@ export function descricaoAcesso(s: Session): string {
   if (s.role === "admin") return "Acesso total";
   if (s.role === "gerente_adm") return "Administrativo";
   if (s.role === "contratos") return "Contratos";
-  if (s.role === "manutencao") return "Manutenção";
+  if (s.role === "manutencao") return "Manutenção · execução";
+  if (s.role === "manutencao_adm") return "Manutenção";
   if (s.tipo === "venda") return "Vendas";
   if (s.tipo === "locacao") return "Locação";
   return "";

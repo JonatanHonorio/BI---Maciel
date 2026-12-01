@@ -58,8 +58,11 @@ export const PRIORIDADES = [
 // ------------------------------------------------------------------ quem pode
 
 /**
- * O funcionário que executa (o faz-tudo). Papel próprio, no mesmo molde do
+ * O PRESTADOR que executa o serviço. Papel próprio, no mesmo molde do
  * `contratos` da Ana: ele vive só dentro de /manutencao.
+ *
+ * ⚠️ Não confundir com `manutencao_adm`, a auxiliar que ABRE a OS: ela vê a
+ * aba inteira, ele vê só as OS atribuídas a ele.
  */
 export function ehExecutor(s: Session | null): boolean {
   return s?.role === "manutencao";
@@ -73,7 +76,7 @@ export function ehExecutor(s: Session | null): boolean {
  * cinco gerentes administrativas no BI que não devem ver o setor.
  */
 export function podeOperarManutencao(s: Session | null): boolean {
-  return !!s && (s.role === "admin" || s.manutencao === true);
+  return !!s && (s.role === "admin" || s.role === "manutencao_adm" || s.manutencao === true);
 }
 
 /** Enxergar a aba: quem opera, mais o próprio executor. */

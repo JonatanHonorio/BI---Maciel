@@ -132,6 +132,22 @@ export async function POST(req: NextRequest) {
   };
 
   const sql = getDb();
+
+  /*
+   * Responsável: enquanto houver UM único prestador ativo, a OS já nasce no
+   * nome dele (01/12/2026, pedido do Jonatan — hoje é só o Emilton). A tela
+   * também pré-seleciona, mas a regra mora aqui para valer mesmo que a OS
+   * venha por outro caminho. No dia em que houver dois, o automático se
+   * desliga sozinho e o campo volta a ser escolha de quem abre.
+   */
+  let funcionarioId = Number(b.funcionario_id) || null;
+  if (!funcionarioId) {
+    const executores = (await sql`
+      SELECT id FROM usuarios_bi WHERE role = 'manutencao' AND ativo = true LIMIT 2
+    `) as { id: number }[];
+    if (executores.length === 1) funcionarioId = Number(executores[0].id);
+  }
+
   const [os] = (await sql`
     INSERT INTO manutencao_os
       (imovel_ref, endereco, unidade, inquilino_nome, inquilino_telefone,
@@ -139,7 +155,7 @@ export async function POST(req: NextRequest) {
     VALUES
       (${ref}, ${texto(b.endereco)}, ${texto(b.unidade)}, ${texto(b.inquilino_nome)},
        ${texto(b.inquilino_telefone)}, ${categoria}, ${descricao}, ${prioridade},
-       ${Number(b.funcionario_id) || null}, ${session.id})
+       ${funcionarioId}, ${session.id})
     RETURNING *
   `) as Record<string, unknown>[];
 

@@ -13,11 +13,16 @@ import type { Tipo } from "./unidade";
  * contratos, em todas as unidades e nas duas verticais. Pelo mesmo motivo
  * acima não pode ser "gerente" sem unidade, que daria "ver como" a ela.
  *
- * `manutencao` = o funcionário do setor de manutenção (27/11/2026): só a
- * aba de Manutenção, e lá dentro só as OS dele. Papel próprio pelo mesmo
- * motivo dos dois acima — "gerente" sem unidade lhe daria "ver como".
+ * `manutencao` = o PRESTADOR que executa o serviço (27/11/2026): só a aba de
+ * Manutenção, e lá dentro só as OS dele. Papel próprio pelo mesmo motivo dos
+ * dois acima — "gerente" sem unidade lhe daria "ver como".
+ *
+ * `manutencao_adm` = auxiliar do administrativo que ABRE ordem de serviço
+ * (01/12/2026). Enxerga a aba inteira, como a Erika, mas NADA além dela —
+ * por isso não pode ser `gerente_adm`, que traria fechamento e contratos
+ * junto. E não pode ser `manutencao`, que a prenderia às próprias OS.
  */
-export type Role = "admin" | "gerente" | "gerente_adm" | "contratos" | "manutencao";
+export type Role = "admin" | "gerente" | "gerente_adm" | "contratos" | "manutencao" | "manutencao_adm";
 
 export interface Session {
   id: number;
