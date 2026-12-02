@@ -440,10 +440,24 @@ export default function ComissoesPage() {
             </>
           )}
           <a
+            /*
+             * Status e destinatário TÊM de ir no link (02/12/2026). Eles são
+             * aplicados no navegador, e não no servidor como unidade e
+             * vertical — então, sem mandá-los aqui, o Excel ignorava o que
+             * estava escolhido na tela. A Juliana filtrava "Pendente", via 25
+             * negócios e baixava a planilha com os 12 meses inteiros.
+             *
+             * No modo Recebimento os dois nem aparecem: a lista é de parcelas
+             * que entraram no caixa e não tem status de pagamento.
+             */
             href={
               (modo === "recebimento"
                 ? `/api/fechamento/comissoes/recebimentos/exportar?de=${dataDe}&ate=${dataAte}`
-                : `/api/fechamento/comissoes/exportar?de=${de}&ate=${ate}`) +
+                : `/api/fechamento/comissoes/exportar?de=${de}&ate=${ate}` +
+                  (filtroStatus !== "todos" ? `&status=${filtroStatus}` : "") +
+                  (filtroDestinatario !== "todos"
+                    ? `&destinatario=${encodeURIComponent(filtroDestinatario)}`
+                    : "")) +
               (filtroUnidade ? `&unidade=${encodeURIComponent(filtroUnidade)}` : "") +
               (filtroTipo ? `&tipo=${filtroTipo}` : "")
             }

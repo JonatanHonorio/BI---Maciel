@@ -46,11 +46,38 @@ export async function GET(req: NextRequest) {
   // mostrou.
   const unidadeFiltro = p.get("unidade");
   const tipoFiltro = p.get("tipo");
-  const negocios = await negociosDaCompetencia(
+  const todos = await negociosDaCompetencia(
     getDb(), de, ate,
     escopoUnidade(unidades, unidadeFiltro),
     escopoTipo(tipos, tipoFiltro)
   );
+
+  /*
+   * STATUS e DESTINATÁRIO só existiam na tela (02/12/2026).
+   *
+   * Unidade e vertical sempre foram ao servidor, mas estes dois são
+   * aplicados no navegador em cima da lista já carregada — e o link do Excel
+   * nunca os mandava. Resultado: a Juliana filtrava "Pendente", via 25
+   * negócios na tela, baixava a planilha e vinham os 12 meses inteiros. Ela
+   * precisava mandar à Tatiane só o que está em aberto.
+   *
+   * O recorte repete o da tela EXATAMENTE, inclusive a parte contraintuitiva:
+   * filtrar por destinatário mantém o negócio INTEIRO, com todos os seus
+   * rateios, não só a linha daquela pessoa. É assim que a tela mostra, e o
+   * Excel não pode divergir dela.
+   */
+  const statusFiltro = p.get("status");
+  const destinatarioFiltro = p.get("destinatario");
+  const negocios = todos.filter((n) => {
+    if (statusFiltro && statusFiltro !== "todos") {
+      const pool = n.tipo === "venda" ? n.comissao : n.valor;
+      if (calcularStatusPagamento(pool, n.rateio).status !== statusFiltro) return false;
+    }
+    if (destinatarioFiltro && destinatarioFiltro !== "todos") {
+      if (!n.rateio.some((r) => r.nome === destinatarioFiltro)) return false;
+    }
+    return true;
+  });
 
   const wb = new ExcelJS.Workbook();
 
@@ -120,11 +147,16 @@ export async function GET(req: NextRequest) {
   const comp = de.slice(0, 7) === ate.slice(0, 7) ? de.slice(0, 7) : `${de.slice(0, 7)}_a_${ate.slice(0, 7)}`;
   // Sem a unidade no nome, dois arquivos de unidades diferentes do mesmo mês
   // se sobrescrevem na pasta de downloads. Acento e espaço saem fora.
+  const limpo = (s: string) =>
+    s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-");
   const sufixo =
-    (unidadeFiltro
-      ? "_" + unidadeFiltro.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-")
-      : "") +
-    (tipoFiltro === "venda" ? "_vendas" : tipoFiltro === "locacao" ? "_locacao" : "");
+    (unidadeFiltro ? "_" + limpo(unidadeFiltro) : "") +
+    (tipoFiltro === "venda" ? "_vendas" : tipoFiltro === "locacao" ? "_locacao" : "") +
+    // O status entra no nome porque a planilha filtrada é mandada por e-mail:
+    // "comissoes_2026-11_Aquarius_pendente.xlsx" se explica sozinho do outro
+    // lado, "comissoes_2026-11_Aquarius.xlsx" não.
+    (statusFiltro && statusFiltro !== "todos" ? "_" + limpo(statusFiltro) : "") +
+    (destinatarioFiltro && destinatarioFiltro !== "todos" ? "_" + limpo(destinatarioFiltro) : "");
   return new NextResponse(Buffer.from(buffer), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
