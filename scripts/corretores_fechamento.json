@@ -141,6 +141,9 @@
     { "id": 1053, "nome": "Davidson Santana Teofilo", "obs": "Vendas Esplanada, admitido 20/08/2026. 49 leads em novembro/2026." },
     { "id": 1085, "nome": "Ingrid Rodrigues Bernades", "obs": "Vendas Satélite, admitida 13/10/2026. 23 leads em novembro/2026." },
     { "id": 1087, "nome": "Edizia Custódio da Silva", "obs": "Venda Aquarius, admitida 14/10/2026. 15 leads em novembro/2026." },
-    { "id": 214, "nome": "Marcos Guimarães", "obs": "Vendas Urbanova. NÃO é admissão nova — está na casa desde 01/11/2022 e simplesmente ficou de fora da curadoria de setembro/2026. 51 leads em novembro." }
+    { "id": 214, "nome": "Marcos Guimarães", "obs": "Vendas Urbanova. NÃO é admissão nova — está na casa desde 01/11/2022 e simplesmente ficou de fora da curadoria de setembro/2026. 51 leads em novembro." },
+
+    { "_grupo": "DESLIGADOS liberados por exceção. Entram porque uma venda FEITA POR ELES, antes da saída, só foi fechar depois — e a diretoria autorizou o pagamento. Não recebem lead e não devem ser escolhidos em negócio novo: a adm só os encontra na busca se souber o nome. Rever quando o fechamento que motivou a exceção estiver pago." },
+    { "id": 175, "nome": "Heitor Barbosa", "obs": "Vendas Vista Verde, desligado em 01/09/2026. Pedido da Andreza para o fechamento de novembro/2026: venda antiga dele entrou no mês e o Sr. Maciel liberou o recebimento por exceção (confirmado pelo Jonatan em 02/12/2026)." }
   ]
 }
