@@ -5,6 +5,7 @@ import { getSession } from "@/lib/auth";
 import { calcularStatusPagamento, escopoUnidade, escopoTipo, type Papel } from "@/lib/fechamento";
 import { pctTexto } from "@/lib/comissao";
 import { podeAcessarPeriodo, unidadesFechamento, tiposFechamento } from "@/lib/permissoes";
+import { IDS_DIRETORIA, unidadeDoCorretor, nomeCorrigido } from "@/lib/unidade";
 
 interface Rateio {
   corretor_id: number | null; nome: string; papel: Papel; percentual: number | null;
@@ -12,6 +13,10 @@ interface Rateio {
 }
 
 const labelStatus = { pendente: "Pendente", parcial: "Parcial", pago: "Pago" } as const;
+
+/** "1,5" e "2" — captação dividida vale meio negócio, inteiro não leva vírgula. */
+const fmtQuantidade = (n: number) =>
+  (Math.round(n * 2) / 2).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 /**
  * Gera o .xlsx do período no mesmo espírito do modelo antigo — uma linha por
@@ -112,6 +117,86 @@ export async function GET(req: NextRequest) {
 
   const ehVenda = (porPeriodo ? periodo!.tipo : tipoFaixa) === "venda";
 
+  /*
+   * ---------------------------------------------------------------- PÓDIO
+   *
+   * O bloco "PARA USO DO CPD" que a Maciel escreve à mão no fim da planilha
+   * (02/12/2026): os 3 maiores vendedores do mês e o maior captador. Só no
+   * export de UM período — numa faixa de vários meses e unidades o pódio não
+   * significa nada, e a planilha consolidada é outro documento.
+   *
+   * Vale também com o período já ENVIADO: o pódio é calculado na hora, a
+   * partir das linhas, e não fica gravado em lugar nenhum. Reexportar depois
+   * de uma correção devolve o pódio certo.
+   *
+   * As duas regras saíram da conferência dos fechamentos de novembro/2026 de
+   * Satélite (vendas e locação) — o resultado deste código reproduz os dois
+   * à risca:
+   *
+   * 1. VENDEDOR: soma o VALOR do negócio para quem está no Fechamento.
+   *    Negócio fechado a dois conta METADE para cada um — é a mesma regra de
+   *    "0,5 por cabeça" do ranking, e não o percentual do rateio. Sem isso o
+   *    Thales (R$ 380.000 divididos com a Regina + R$ 390.375) apareceria em
+   *    1º no lugar do Anderson.
+   *
+   * 2. CAPTADOR: conta NEGÓCIOS, não dinheiro, para quem está no
+   *    Levantamento — também 0,5 quando a captação é dividida.
+   *
+   * Fora dos dois pódios:
+   * - a DIRETORIA (IDS_DIRETORIA: Ilson Maciel, Daniella Renovato, Jonatan e
+   *   a "Secretaria Comercial", que nem pessoa é). O Ilson tinha 3 captações
+   *   em novembro e não entrou no pódio do CPD.
+   * - quem é de OUTRA UNIDADE. Pedido do Jonatan: "captação vale apenas os
+   *   negócios da sua unidade". O Fernando Carvalho é da Esplanada, captou 2
+   *   imóveis vendidos pelo Satélite e também ficou fora — a conquista é da
+   *   Esplanada, mas lá ela não conta porque quem vendeu foi outra unidade.
+   *
+   * ⚠️ A divisão é pelo número de CABEÇAS na linha, não pelos elegíveis: o
+   * Rogério Félix divide com a Daniella (diretoria) e leva 0,5, não 1.
+   */
+  interface Pontuado { nome: string; total: number }
+  let podioVendedor: Pontuado[] = [];
+  let podioCaptador: Pontuado[] = [];
+
+  if (porPeriodo) {
+    const unidadeDoPeriodo = String(periodo!.unidade);
+    const ids = [...new Set(
+      negocios.flatMap((n) => n.rateio.map((r) => r.corretor_id).filter((x): x is number => x != null))
+    )];
+    const lotacao = ids.length
+      ? ((await sql`
+          SELECT id, departamento_id FROM corretores WHERE id = ANY(${ids}::int[])
+        `) as { id: number; departamento_id: number | null }[])
+      : [];
+    const depPorId = new Map(lotacao.map((c) => [c.id, c.departamento_id]));
+
+    const concorre = (r: Rateio) =>
+      r.corretor_id != null &&
+      !IDS_DIRETORIA.includes(r.corretor_id) &&
+      unidadeDoCorretor(r.corretor_id, depPorId.get(r.corretor_id) ?? null) === unidadeDoPeriodo;
+
+    const somar = (papel: Papel, quanto: (n: (typeof negocios)[number]) => number) => {
+      const acc = new Map<number, Pontuado>();
+      for (const n of negocios) {
+        if (n.cancelado) continue;
+        const doPapel = n.rateio.filter((r) => r.papel === papel);
+        if (!doPapel.length) continue;
+        const fatia = quanto(n) / doPapel.length;
+        for (const r of doPapel) {
+          if (!concorre(r)) continue;
+          const id = r.corretor_id as number;
+          const atual = acc.get(id) ?? { nome: nomeCorrigido(id, r.nome), total: 0 };
+          atual.total += fatia;
+          acc.set(id, atual);
+        }
+      }
+      return [...acc.values()].filter((p) => p.total > 0).sort((a, b) => b.total - a.total);
+    };
+
+    podioVendedor = somar("fechamento", (n) => Number(n.valor) || 0).slice(0, 3);
+    podioCaptador = somar("levantamento", () => 1).slice(0, 1);
+  }
+
   /**
    * Uma lista só descreve a coluna inteira — título, largura, formato e de
    * onde sai o valor.
@@ -124,15 +209,17 @@ export async function GET(req: NextRequest) {
     titulo: string;
     largura: number;
     dinheiro?: boolean;
+    /** Data: sem isto o Excel mostra o carimbo inteiro, com hora e fuso. */
+    data?: boolean;
     valor: (n: (typeof negocios)[number], i: number, status: string) => unknown;
   }
 
   const colunas: Coluna[] = [
     { titulo: "QTDE", largura: 6, valor: (_n, i) => i + 1 },
-    { titulo: ehVenda ? "Data Contrato" : "Assinatura", largura: 13, valor: (n) => n.data_contrato },
+    { titulo: ehVenda ? "Data Contrato" : "Assinatura", largura: 13, data: true, valor: (n) => n.data_contrato },
     // Início da vigência só existe em locação, e lá vale a pena: a chave
     // costuma entrar depois da assinatura, às vezes no mês seguinte.
-    ...(ehVenda ? [] : [{ titulo: "Início", largura: 13, valor: (n: (typeof negocios)[number]) => n.data_inicio }]),
+    ...(ehVenda ? [] : [{ titulo: "Início", largura: 13, data: true, valor: (n: (typeof negocios)[number]) => n.data_inicio }]),
     // Numa faixa de vários meses a competência deixa de ser o cabeçalho da
     // planilha e precisa ir linha a linha.
     ...(porPeriodo ? [] : [{ titulo: "Competência", largura: 12, valor: (n: (typeof negocios)[number]) => n.p_competencia }]),
@@ -173,9 +260,44 @@ export async function GET(req: NextRequest) {
   const ws = wb.addWorksheet(
     `${ehVenda ? "Vendas" : "Locação"} - ${porPeriodo ? periodo!.unidade : "consolidado"}`
   );
-  ws.addRow(colunas.map((c) => c.titulo));
-  ws.getRow(1).font = { bold: true };
-  ws.views = [{ state: "frozen", ySplit: 1 }];
+
+  /*
+   * Cabeçalho, como no papel que o CPD assina: a casa, o que é a planilha, de
+   * qual unidade e de que mês. Antes a planilha começava direto na linha de
+   * títulos e, impressa, não dizia de quem era.
+   */
+  const MESES = ["JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
+    "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"];
+  const competenciaPorExtenso = () => {
+    if (!porPeriodo) {
+      return de.slice(0, 7) === ate.slice(0, 7)
+        ? `${MESES[Number(de.slice(5, 7)) - 1]} ${de.slice(0, 4)}`
+        : `${de.slice(5, 7)}/${de.slice(0, 4)} A ${ate.slice(5, 7)}/${ate.slice(0, 4)}`;
+    }
+    const d = new Date(periodo!.competencia as string);
+    return `${MESES[d.getMonth()]} ${d.getFullYear()}`;
+  };
+  const titulo =
+    `FECHAMENTO DE ${ehVenda ? "VENDAS" : "LOCAÇÃO"} — ${competenciaPorExtenso()}` +
+    ` — UNIDADE ${String(porPeriodo ? periodo!.unidade : "TODAS").toUpperCase()}`;
+
+  const larguraTotal = colunas.length;
+  const faixa = (texto: string, tamanho: number) => {
+    const linha = ws.addRow([texto]);
+    ws.mergeCells(linha.number, 1, linha.number, larguraTotal);
+    linha.getCell(1).font = { bold: true, size: tamanho };
+    linha.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
+    return linha;
+  };
+  faixa("MACIEL NEGÓCIOS IMOBILIÁRIOS", 14).height = 20;
+  faixa(titulo, 12).height = 18;
+  ws.addRow([]);
+
+  const linhaTitulos = ws.addRow(colunas.map((c) => c.titulo));
+  linhaTitulos.font = { bold: true };
+  // Congela o cabeçalho inteiro, não só a primeira linha — senão rolar a
+  // planilha some com os títulos das colunas e deixa a faixa do nome.
+  ws.views = [{ state: "frozen", ySplit: linhaTitulos.number }];
 
   negocios.forEach((n, i) => {
     const pool = ehVenda ? n.comissao : n.valor;
@@ -183,10 +305,44 @@ export async function GET(req: NextRequest) {
     ws.addRow(colunas.map((c) => c.valor(n, i, labelStatus[status])));
   });
 
+  /*
+   * Bloco do CPD, embaixo da tabela, com uma linha em branco de respiro. Fica
+   * nas duas primeiras colunas, como no papel — não é uma tabela nova, é um
+   * carimbo no rodapé.
+   */
+  if (porPeriodo && (podioVendedor.length || podioCaptador.length)) {
+    ws.addRow([]);
+    const cabecalhoBloco = (texto: string) => {
+      const l = ws.addRow([texto]);
+      ws.mergeCells(l.number, 1, l.number, 3);
+      l.getCell(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+      l.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F3864" } };
+      l.getCell(1).alignment = { horizontal: "center" };
+    };
+
+    cabecalhoBloco("PARA USO DO CPD");
+    cabecalhoBloco("PÓDIO");
+    podioVendedor.forEach((p, i) => {
+      const l = ws.addRow([`${i + 1}º`, p.nome, p.total]);
+      l.getCell(1).font = { bold: true };
+      l.getCell(3).numFmt = "R$ #,##0.00";
+    });
+
+    cabecalhoBloco("PÓDIO CAPTADOR");
+    for (const p of podioCaptador) {
+      // Aqui o número é quantidade de negócios, não dinheiro — e sai com
+      // casa decimal de propósito: captação dividida vale 0,5.
+      const l = ws.addRow([fmtQuantidade(p.total), p.nome]);
+      l.getCell(1).font = { bold: true };
+    }
+    if (!podioCaptador.length) ws.addRow(["—", "sem captador da unidade no mês"]);
+  }
+
   colunas.forEach((c, i) => {
     const col = ws.getColumn(i + 1);
     col.width = c.largura;
     if (c.dinheiro) col.numFmt = "R$ #,##0.00";
+    if (c.data) col.numFmt = "dd/mm/yyyy";
   });
 
   const buffer = await wb.xlsx.writeBuffer();
