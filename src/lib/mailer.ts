@@ -84,3 +84,75 @@ export async function enviarEmailContrato(destino: string, nome: string, a: Avis
     `,
   });
 }
+
+export interface AvisoVenda {
+  id: number;
+  senha: number | null;
+  ref: string;
+  unidade: string;
+  corretor: string;
+  endereco: string;
+  valor: string;
+  pagamento: string;
+  vendedores: string[];
+  compradores: string[];
+}
+
+/**
+ * Aviso de venda enviada pelo corretor em /venda (02/12/2026).
+ *
+ * Vai para o corretor (comprovante de que entregou), para o gerente de
+ * vendas da unidade e para a direção de vendas. O corpo repete o essencial
+ * em vez de só mandar o link, porque o gerente lê no celular e quase sempre
+ * só quer saber O QUE entrou — quem precisa do detalhe abre o BI.
+ */
+export async function enviarEmailVendaRecebida(destino: string, nome: string, a: AvisoVenda) {
+  const senha = a.senha == null ? "—" : String(a.senha).padStart(3, "0");
+  const linhas: [string, string][] = [
+    ["Senha", senha],
+    ["Referência", a.ref],
+    ["Unidade", a.unidade],
+    ["Endereço", a.endereco || "—"],
+    ["Corretor", a.corretor],
+    ["Valor da venda", a.valor || "—"],
+    ["Vendedor(es)", a.vendedores.join(", ") || "—"],
+    ["Comprador(es)", a.compradores.join(", ") || "—"],
+    ["Pagamento", a.pagamento || "—"],
+  ];
+  const assunto = `Venda enviada para contratos — Ref ${a.ref} (${a.unidade})`;
+
+  await getTransporter().sendMail({
+    from: `"BI Maciel" <${process.env.SMTP_USER}>`,
+    to: destino,
+    subject: assunto,
+    text:
+      `Olá, ${nome}.\n\n` +
+      `Uma venda foi enviada para o setor de contratos pelo formulário do BI.\n\n` +
+      linhas.map(([k, v]) => `${k}: ${v}`).join("\n") +
+      `\n\nO card já está no quadro de contratos, na fase "Recebimento dos docs".\n` +
+      `https://bi.imobiliariamaciel.com.br/contratos\n`,
+    html: `
+      <p>Olá, ${nome}.</p>
+      <p>Uma venda foi enviada para o setor de contratos pelo formulário do BI.</p>
+      <table style="border-collapse:collapse;font-size:14px">
+        ${linhas
+          .map(
+            ([k, v]) =>
+              `<tr><td style="padding:3px 12px 3px 0;color:#666">${k}</td>` +
+              `<td style="padding:3px 0"><b>${escaparHtml(v)}</b></td></tr>`
+          )
+          .join("")}
+      </table>
+      <p>O card já está no quadro de contratos, na fase <b>Recebimento dos docs</b>.</p>
+      <p><a href="https://bi.imobiliariamaciel.com.br/contratos"
+            style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Abrir o quadro</a></p>
+    `,
+  });
+}
+
+/** O conteúdo vem de formulário público — nunca entra cru no HTML. */
+function escaparHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}

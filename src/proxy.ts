@@ -63,9 +63,14 @@ export const config = {
      * - /api/auth/* (login, logout, esqueci/redefinir senha, ver-como)
      * - /api/corretor (consumido pelo Apps Script da planilha de leads;
      *   autentica sozinho por Bearer BI_API_TOKEN ou cookie de sessão)
+     * - /venda e /api/venda: o formulário que o CORRETOR preenche depois de
+     *   vender. Corretor não tem login no BI — só gerente, adm e diretoria —,
+     *   então a página é pública por necessidade. Ela só ESCREVE: abre card
+     *   na fase 1 e não devolve dado de cliente. A trava mora no desenho da
+     *   rota, não aqui; ver o aviso no topo de `src/app/api/venda/route.ts`.
      * - /_next (assets do Next.js)
      * - /favicon.ico, /icon, etc.
      */
-    "/((?!login|reset-password|api/auth|api/corretor|_next|favicon\\.ico|icon).*)",
+    "/((?!login|reset-password|venda|api/auth|api/corretor|api/venda|_next|favicon\\.ico|icon).*)",
   ],
 };
