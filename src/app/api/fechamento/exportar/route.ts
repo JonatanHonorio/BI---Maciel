@@ -6,6 +6,7 @@ import { calcularStatusPagamento, escopoUnidade, escopoTipo, type Papel } from "
 import { pctTexto } from "@/lib/comissao";
 import { podeAcessarPeriodo, unidadesFechamento, tiposFechamento } from "@/lib/permissoes";
 import { IDS_DIRETORIA, unidadeDoCorretor, nomeCorrigido } from "@/lib/unidade";
+import { LOGO_MACIEL_BASE64, LOGO_MACIEL_PROPORCAO } from "@/lib/logo-maciel";
 
 interface Rateio {
   corretor_id: number | null; nome: string; papel: Papel; percentual: number | null;
@@ -289,7 +290,27 @@ export async function GET(req: NextRequest) {
     linha.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
     return linha;
   };
-  faixa("MACIEL NEGÓCIOS IMOBILIÁRIOS", 14).height = 20;
+
+  /*
+   * Linha do logo (02/12/2026, pedido da Tatiane). A imagem FLUTUA sobre a
+   * planilha, não ocupa célula — por isso a linha precisa ganhar altura na
+   * mão, senão o logo cobre o título logo abaixo.
+   *
+   * `ext` em pixels, mantendo a proporção do arquivo: esticar o logo da casa
+   * é pior do que não ter logo.
+   */
+  const ALTURA_LOGO = 34;
+  const linhaLogo = ws.addRow([]);
+  linhaLogo.height = 40;
+  ws.addImage(
+    wb.addImage({ base64: LOGO_MACIEL_BASE64, extension: "jpeg" }),
+    {
+      tl: { col: 0, row: linhaLogo.number - 1 + 0.08 },
+      ext: { width: ALTURA_LOGO * LOGO_MACIEL_PROPORCAO, height: ALTURA_LOGO },
+      editAs: "oneCell",
+    }
+  );
+
   faixa(titulo, 12).height = 18;
   ws.addRow([]);
 
@@ -312,9 +333,20 @@ export async function GET(req: NextRequest) {
    */
   if (porPeriodo && (podioVendedor.length || podioCaptador.length)) {
     ws.addRow([]);
+
+    /*
+     * O bloco ocupa as 5 primeiras colunas, com o NOME em duas mescladas e o
+     * número em outras duas. Sem mesclar, o nome herda a largura da coluna
+     * "Data Contrato" (13) e sai cortado — "Anderson Olimp", "Marcondes Mac".
+     * Largura de coluna aqui é da tabela de cima, não deste bloco.
+     */
+    const COL_FIM = Math.min(5, larguraTotal);
+    const mesclar = (linha: number, de: number, ate: number) => {
+      if (ate > de && ate <= larguraTotal) ws.mergeCells(linha, de, linha, ate);
+    };
     const cabecalhoBloco = (texto: string) => {
       const l = ws.addRow([texto]);
-      ws.mergeCells(l.number, 1, l.number, 3);
+      mesclar(l.number, 1, COL_FIM);
       l.getCell(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
       l.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F3864" } };
       l.getCell(1).alignment = { horizontal: "center" };
@@ -323,9 +355,12 @@ export async function GET(req: NextRequest) {
     cabecalhoBloco("PARA USO DO CPD");
     cabecalhoBloco("PÓDIO");
     podioVendedor.forEach((p, i) => {
-      const l = ws.addRow([`${i + 1}º`, p.nome, p.total]);
+      const l = ws.addRow([`${i + 1}º`, p.nome, null, p.total]);
       l.getCell(1).font = { bold: true };
-      l.getCell(3).numFmt = "R$ #,##0.00";
+      mesclar(l.number, 2, 3);
+      mesclar(l.number, 4, COL_FIM);
+      l.getCell(4).numFmt = "R$ #,##0.00";
+      l.getCell(4).alignment = { horizontal: "left" };
     });
 
     cabecalhoBloco("PÓDIO CAPTADOR");
@@ -334,8 +369,12 @@ export async function GET(req: NextRequest) {
       // casa decimal de propósito: captação dividida vale 0,5.
       const l = ws.addRow([fmtQuantidade(p.total), p.nome]);
       l.getCell(1).font = { bold: true };
+      mesclar(l.number, 2, COL_FIM);
     }
-    if (!podioCaptador.length) ws.addRow(["—", "sem captador da unidade no mês"]);
+    if (!podioCaptador.length) {
+      const l = ws.addRow(["—", "sem captador da unidade no mês"]);
+      mesclar(l.number, 2, COL_FIM);
+    }
   }
 
   colunas.forEach((c, i) => {
