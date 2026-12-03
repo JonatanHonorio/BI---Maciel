@@ -26,6 +26,51 @@ const pctNum = (s: string): number | null => (s.trim() === "" ? null : Number(s)
 
 const temDestinatario = (l: LinhaRateio) => Boolean(l.corretor_id) || l.texto.trim() !== "";
 
+/** Sem acento, sem maiúscula, sem espaço sobrando — para comparar nomes. */
+const chaveNome = (s: string) =>
+  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Distância de edição, cortada em `teto` para não varrer o que já é longe. */
+function distancia(a: string, b: string, teto: number): number {
+  if (Math.abs(a.length - b.length) > teto) return teto + 1;
+  let linha = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const nova = [i];
+    let menor = i;
+    for (let j = 1; j <= b.length; j++) {
+      const custo = a[i - 1] === b[j - 1] ? 0 : 1;
+      nova[j] = Math.min(linha[j] + 1, nova[j - 1] + 1, linha[j - 1] + custo);
+      if (nova[j] < menor) menor = nova[j];
+    }
+    if (menor > teto) return teto + 1;
+    linha = nova;
+  }
+  return linha[b.length];
+}
+
+/**
+ * O nome digitado é quase igual ao de alguém da lista? Devolve esse alguém.
+ *
+ * É a defesa que faltava para reabrir a digitação livre (03/12/2026). O que
+ * derrubou a chave em setembro não foi o freelance — foi o erro de grafia:
+ * "Fabiana Olivera" digitado vira uma SEGUNDA Fabiana no ranking e nas
+ * comissões, e ninguém percebe até a conferência.
+ *
+ * Até duas letras de diferença, e só em nome com 6 letras ou mais: abaixo
+ * disso quase tudo parece com tudo. Freelance de verdade não dispara nada,
+ * porque não há nome parecido para sugerir.
+ */
+function nomeParecido(texto: string, corretores: Corretor[]): string | null {
+  const alvo = chaveNome(texto);
+  if (alvo.length < 6) return null;
+  let melhor: { nome: string; d: number } | null = null;
+  for (const c of corretores) {
+    const d = distancia(alvo, chaveNome(c.nome), 2);
+    if (d > 0 && d <= 2 && (!melhor || d < melhor.d)) melhor = { nome: c.nome, d };
+  }
+  return melhor?.nome ?? null;
+}
+
 /** Soma o que está escrito nas linhas do bloco, em pontos percentuais. */
 const somaDigitada = (lista: LinhaRateio[]) =>
   lista.filter(temDestinatario).reduce((s, l) => s + (Number(l.percentual) || 0), 0);
@@ -184,8 +229,16 @@ function BlocoRateio({
         {ajuda && <span className="ml-1.5 font-normal text-muted-foreground/70">{ajuda}</span>}
       </label>
       <div className="space-y-1.5">
-        {lista.map((linha, i) => (
-          <div key={i} className="flex gap-1.5">
+        {lista.map((linha, i) => {
+        // Só vale a pena sugerir quando o nome NÃO casou com ninguém: se
+        // casou, a pessoa já está escolhida da lista.
+        const parecido =
+          PERMITE_NOME_LIVRE_NO_RATEIO && linha.texto.trim() && !linha.corretor_id
+            ? nomeParecido(linha.texto, corretores)
+            : null;
+        return (
+        <div key={i}>
+          <div className="flex gap-1.5">
             <input
               list="corretores-rateio"
               placeholder="Corretor..."
@@ -253,7 +306,23 @@ function BlocoRateio({
               </button>
             )}
           </div>
-        ))}
+          {parecido && (
+            <button
+              type="button"
+              onClick={() => {
+                const achado = corretores.find((c) => c.nome === parecido);
+                const copia = [...lista];
+                copia[i] = { ...copia[i], texto: parecido, corretor_id: achado ? achado.id : "" };
+                set(repartir(copia));
+              }}
+              className="mt-0.5 text-left text-xs text-amber-700 underline-offset-2 hover:underline"
+            >
+              parece <strong>{parecido}</strong>, que está no Kurole — usar este
+            </button>
+          )}
+        </div>
+        );
+        })}
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
         <button

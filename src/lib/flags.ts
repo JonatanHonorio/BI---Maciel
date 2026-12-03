@@ -28,8 +28,23 @@
  * O preenchimento automático pela referência não muda — continua trazendo o
  * captador do Kurole.
  *
- * QUANDO RELIGAR: se um acerto retroativo precisar de alguém que já saiu e
- * sumiu da lista (ela só traz corretor ATIVO). A alternativa, melhor, é
- * reativar a pessoa no Kurole. Trocar para `true` e subir basta.
+ * RELIGADA em 03/12/2026, desta vez para valer. O motivo é novo e não é
+ * retroativo: nas campanhas de LANÇAMENTO o Sr. Maciel traz corretores
+ * FREELANCE, que vendem o produto e recebem comissão sem nunca entrar no
+ * cadastro do Kurole. O caso que trouxe isto foi o "André" do plantão do Ed.
+ * Senses (M. Vituzzo), em novembro/2026.
+ *
+ * Reativar a pessoa no Kurole, que era a alternativa recomendada aqui,
+ * resolve quem saiu da casa — não resolve quem nunca entrou e não vai entrar.
+ *
+ * ⚠️ O QUE DERRUBOU ISTO EM SETEMBRO continua valendo como risco: nome
+ * digitado com grafia diferente vira uma SEGUNDA pessoa no ranking e nas
+ * comissões ("Fabiana Olivera" ao lado da Fabiana Oliveira). Duas defesas na
+ * tela, em @/components/FechamentoForm:
+ *   1. borda âmbar em toda linha que não veio do Kurole;
+ *   2. aviso de nome PARECIDO com alguém da lista, que é o caso em que o
+ *      certo quase sempre é escolher da lista em vez de digitar.
+ * Quem é freelance de verdade passa pelas duas sem atrito — não há nome
+ * parecido para sugerir.
  */
-export const PERMITE_NOME_LIVRE_NO_RATEIO = false;
+export const PERMITE_NOME_LIVRE_NO_RATEIO = true;
