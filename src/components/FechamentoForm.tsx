@@ -152,7 +152,7 @@ const TAXA_COMISSAO_VENDA = 0.06;
  * as unidades; num select nativo só dá pra pular pela primeira letra.
  */
 function BlocoRateio({
-  titulo, ajuda, lista, set, corretores, totalDoBloco, distribuir, percentualFixo,
+  titulo, ajuda, lista, set, corretores, totalDoBloco, distribuir,
 }: {
   titulo: string;
   ajuda?: string;
@@ -166,21 +166,6 @@ function BlocoRateio({
   totalDoBloco: number | null;
   /** Divisão própria do bloco; sem ela, divide o total em partes iguais. */
   distribuir?: (lista: LinhaRateio[]) => LinhaRateio[];
-  /**
-   * Percentual só de leitura — quem manda é a regra da casa (02/10/2026).
-   *
-   * Fechamento e Gerência têm percentual de tabela, e digitá-lo à mão foi a
-   * origem de quase toda a bagunça que a auditoria achou: 15/15 num
-   * fechamento, gerência de locação em 10%. O número continua visível, para a
-   * adm conferir o que o negócio vai pagar.
-   *
-   * Dois blocos ficam de fora. Em Lançamento não existe percentual de tabela:
-   * ele muda com o produto e com quem é o diretor daquele lançamento. Em
-   * Levantamento o TOTAL é de tabela mas a divisão não (04/10/2026) — os
-   * captadores combinam entre si, e há quem prefira dividir a captação em vez
-   * da venda. Lá a digitação volta, com a soma do bloco à vista.
-   */
-  percentualFixo?: boolean;
 }) {
   const repartir = (l: LinhaRateio[]) => (distribuir ? distribuir(l) : redistribuir(l, totalDoBloco));
   // Quanto o bloco está pagando de fato, contra o que a regra manda. Só
@@ -227,13 +212,26 @@ function BlocoRateio({
                 valendo: ela deixou de significar "erro" e passou a significar
                 "este não veio do Kurole". É o aviso que faz alguém perceber
                 que digitou "Fabiana Olivera" quando a Fabiana existe. */}
+            {/*
+              Nenhum bloco é mais só-de-leitura (03/12/2026).
+              Fechamento e Gerência eram travados desde 02/10 porque digitar
+              à mão tinha sido a origem da bagunça que a auditoria achou
+              (15/15 num fechamento, gerência de locação em 10%). A trava não
+              se sustentou: a Maciel montou um time de LANÇAMENTO em
+              novembro/2026 para vender os produtos do Sr. Maciel, e ali a
+              captação é dele com 0% e quem fecha leva 40%. Com o campo
+              travado em 30% não havia como lançar.
+
+              O padrão continua sendo preenchido sozinho — o que mudou é que
+              agora dá para sair dele. Quem sai fica marcado: a borda azul na
+              linha e, no rodapé do bloco, "soma X% (a regra é Y%)". Campanha
+              é exceção conhecida, não erro; o que não pode é passar
+              despercebida.
+            */}
             <input
               type="number" placeholder="%" min={0} max={100} step="0.01"
               value={linha.percentual}
-              readOnly={percentualFixo}
-              title={percentualFixo ? "Percentual da regra da casa — não se digita aqui" : undefined}
               onChange={(e) => {
-                if (percentualFixo) return;
                 // Digitou: esta linha passa a mandar e o resto do bloco se
                 // acerta em volta dela — 7% num captador deixa 3% no outro.
                 const copia = [...lista];
@@ -242,7 +240,6 @@ function BlocoRateio({
               }}
               className={
                 inputCls + " w-20" +
-                (percentualFixo ? " bg-gray-50 text-muted-foreground" : "") +
                 (linha.manual && temDestinatario(linha) ? " border-blue-400" : "")
               }
             />
@@ -899,9 +896,11 @@ export default function FechamentoForm({
         "mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 " +
         (mostraLancamento ? "xl:grid-cols-4" : "xl:grid-cols-3")
       }>
-        {/* Único bloco de percentual de tabela que aceita digitação: a
-            captação se divide em proporções que a regra não prevê — há quem
-            prefira dividir a captação em vez da venda. Ver `redistribuir`. */}
+        {/* Todos os blocos de percentual de tabela aceitam digitação desde
+            03/12/2026 — ver o comentário no campo de %. A divisão da captação
+            sempre aceitou, porque ela se reparte em proporções que a regra
+            não prevê: há quem prefira dividir a captação em vez da venda.
+            Ver `redistribuir`. */}
         <BlocoRateio
           titulo="Levantamento"
           ajuda={temCaptador20
@@ -915,14 +914,12 @@ export default function FechamentoForm({
           titulo="Fechamento" ajuda={pctTexto(pctBloco.fechamento)}
           lista={fechamento} set={setFechamento} corretores={corretores}
           totalDoBloco={pctBloco.fechamento}
-          percentualFixo
         />
         <BlocoRateio
           titulo="Gerência"
           ajuda={temZulietti ? `${pctTexto(pctGerencia)} — 5% vão pro Zulietti` : pctTexto(pctGerencia)}
           lista={gerencia} set={setGerencia} corretores={corretores}
           totalDoBloco={pctGerencia}
-          percentualFixo
         />
         {/* Lançamento é o único bloco de percentual MANUAL: o diretor de
             lançamento muda conforme o perfil do produto, e o percentual muda
@@ -949,23 +946,50 @@ export default function FechamentoForm({
         </div>
       </div>
 
-      {/* O resultado enquanto se digita: passar de 100% é erro, e é melhor
-          ver antes de salvar do que descobrir na tela de comissões. */}
-      {pool > 0 && (
+      {/*
+        O resultado enquanto se digita. Passou a aparecer SEM depender da
+        comissão estar preenchida (03/12/2026): com os percentuais liberados,
+        a conferência da soma virou a principal rede de proteção, e quem lança
+        costuma montar o rateio antes de digitar o valor.
+        Sem comissão, mostra só os percentuais — não há dinheiro a calcular.
+
+        Os três estados são diferentes de propósito:
+        - acima de 100%: VERMELHO. É erro — não há comissão que chegue.
+        - exatamente 100%: a imobiliária não fica com nada. Raro, e sempre
+          vale um segundo olhar, então aparece em âmbar.
+        - abaixo de 100%: NORMAL, e por isso em cinza. Com as regras cheias,
+          venda distribui 54,5% e locação 63%; o Lançamento de novembro saiu
+          com 40%. O resto é o que fica com a casa, e isso já está escrito ao
+          lado — transformar em alerta faria todo negócio parecer defeituoso.
+      */}
+      {(pool > 0 || resumo.percentualDistribuido > 0) && (
         <div className={
           "mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs " +
-          (resumo.estourou ? "border-red-300 bg-red-50 text-red-800" : "border-gray-200 bg-white text-gray-600")
+          (resumo.estourou
+            ? "border-red-300 bg-red-50 text-red-800"
+            : resumo.percentualDistribuido >= 0.9999999
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-gray-200 bg-white text-gray-600")
         }>
           <span>
             Distribuído <strong className="tabular-nums">{pctTexto(resumo.percentualDistribuido)}</strong>
-            {" — "}{fmtMoney(resumo.valorDistribuido)}
+            {pool > 0 && <>{" — "}{fmtMoney(resumo.valorDistribuido)}</>}
           </span>
           <span>
             Fica com a imobiliária{" "}
             <strong className="tabular-nums">{pctTexto(resumo.percentualImobiliaria)}</strong>
-            {" — "}{fmtMoney(resumo.valorImobiliaria)}
+            {pool > 0 && <>{" — "}{fmtMoney(resumo.valorImobiliaria)}</>}
           </span>
-          {resumo.estourou && <span className="font-medium">O rateio passou de 100% da comissão.</span>}
+          {resumo.estourou && (
+            <span className="font-medium">
+              O rateio passou de 100% da comissão — confira os percentuais.
+            </span>
+          )}
+          {!resumo.estourou && resumo.percentualDistribuido >= 0.9999999 && (
+            <span className="font-medium">
+              O rateio leva 100% da comissão: não sobra nada para a imobiliária.
+            </span>
+          )}
         </div>
       )}
 
