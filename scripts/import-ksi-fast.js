@@ -475,6 +475,7 @@ async function processFile(filePath) {
   console.log(`   ⚠️ Erros ignorados: ${errors}`);
 
   await marcarRemovidos();
+  await detectarSaidasDisponivel();
 
   try {
     await client.query(`INSERT INTO importacoes (tipo,arquivo,registros,status) VALUES ($1,$2,$3,$4)`,
@@ -516,6 +517,61 @@ async function marcarRemovidos() {
       `SELECT count(*)::int n FROM ${tabelaBI} WHERE removido_em IS NOT NULL`);
     console.log(`   ${tabelaBI}: +${marcou.rowCount} removido(s), -${voltou.rowCount} de volta, ${removidos} marcado(s) no total`);
   }
+}
+
+/**
+ * Detecta imóveis que saíram do status Disponível desde o import anterior
+ * (04/12/2026) — comparando contra `imovel_situacao_snapshot`, a FOTO do fim
+ * do import anterior, nunca contra `imoveis` (já sobrescrito pelo import de
+ * hoje). Sem essa tabela à parte não há como saber o valor "de ontem": o
+ * dump é sempre o estado atual, não um histórico.
+ *
+ * Grava em `imovel_eventos` (tipo='saiu_disponivel') com `detectado_em =
+ * NOW()` — é essa data (não uma data vinda do Kurole, que não existe) que o
+ * filtro temporal da aba Imóveis e o e-mail diário usam.
+ *
+ * "Nova captação" NÃO entra aqui: não precisa de histórico próprio, sai
+ * direto de `imovel_captadores.data` + `imoveis.data_cadastro` (mesma regra
+ * já validada em scripts/produtividade-mes.js).
+ */
+async function detectarSaidasDisponivel() {
+  const primeiraVez = (await client.query(`SELECT count(*)::int n FROM imovel_situacao_snapshot`)).rows[0].n === 0;
+
+  const saiuVenda = await client.query(`
+    INSERT INTO imovel_eventos (imovel_id, tipo, operacao)
+    SELECT i.id, 'saiu_disponivel', 'V'
+    FROM imoveis i
+    JOIN imovel_situacao_snapshot s ON s.imovel_id = i.id
+    WHERE i.removido_em IS NULL
+      AND i.locacao_venda LIKE '%V%'
+      AND s.situacao_codigo_venda = 1
+      AND i.situacao_codigo_venda IS DISTINCT FROM 1
+    RETURNING id`);
+
+  const saiuLocacao = await client.query(`
+    INSERT INTO imovel_eventos (imovel_id, tipo, operacao)
+    SELECT i.id, 'saiu_disponivel', 'L'
+    FROM imoveis i
+    JOIN imovel_situacao_snapshot s ON s.imovel_id = i.id
+    WHERE i.removido_em IS NULL
+      AND i.locacao_venda LIKE '%L%'
+      AND s.situacao_codigo_locacao = 1
+      AND i.situacao_codigo_locacao IS DISTINCT FROM 1
+    RETURNING id`);
+
+  // Atualiza a foto para o estado de HOJE — é contra ela que o próximo
+  // import vai comparar.
+  await client.query(`
+    INSERT INTO imovel_situacao_snapshot (imovel_id, locacao_venda, situacao_codigo_venda, situacao_codigo_locacao, atualizado_em)
+    SELECT id, locacao_venda, situacao_codigo_venda, situacao_codigo_locacao, NOW() FROM imoveis
+    ON CONFLICT (imovel_id) DO UPDATE SET
+      locacao_venda = EXCLUDED.locacao_venda,
+      situacao_codigo_venda = EXCLUDED.situacao_codigo_venda,
+      situacao_codigo_locacao = EXCLUDED.situacao_codigo_locacao,
+      atualizado_em = NOW()`);
+
+  console.log(`\n📤 Saíram de Disponível: ${saiuVenda.rowCount} venda(s), ${saiuLocacao.rowCount} locação(ões)` +
+    (primeiraVez ? " — primeira importação com a foto: sem base de comparação ainda, nada detectado hoje de propósito" : ""));
 }
 
 async function main() {

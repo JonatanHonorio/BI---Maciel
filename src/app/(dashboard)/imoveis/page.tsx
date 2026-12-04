@@ -1,12 +1,18 @@
 "use client";
 import { useMemo, useState } from "react";
-import { useFetch } from "@/lib/hooks";
+import { useDateRange, useFetch } from "@/lib/hooks";
 import { fmtMoney, fmtNum } from "@/lib/format";
 import KpiCard from "@/components/KpiCard";
 import BarChartCard from "@/components/charts/BarChartCard";
 import PieChartCard from "@/components/charts/PieChartCard";
 import DataTable from "@/components/DataTable";
-import { Building2, Home, DollarSign, AlertTriangle, Download } from "lucide-react";
+import DateFilter from "@/components/DateFilter";
+import { Building2, Home, DollarSign, AlertTriangle, Download, TrendingDown, TrendingUp } from "lucide-react";
+
+type MudancaImovel = {
+  imovel_id: number; ref: string; endereco: string | null; valor: number;
+  operacao: string; data: string; unidade: string;
+};
 
 interface ImoveisData {
   por_tipo: { tipo: string; total: number; valor_medio: number }[];
@@ -21,16 +27,25 @@ interface ImoveisData {
       captador: string | null; corretor_id: number | null; unidade: string;
     }[];
   };
+  novas_captacoes: { total: number; por_unidade: { unidade: string; total: number }[]; lista: MudancaImovel[] };
+  saidas_disponivel: { total: number; por_unidade: { unidade: string; total: number }[]; lista: MudancaImovel[] };
 }
 
 export default function ImoveisPage() {
   /*
-   * Sem filtro de data: estoque é FOTO, não período. O seletor que existia
-   * aqui só alimentava os gráficos de visita no site, que saíram em 28/09 por
-   * falta de dado — mantê-lo deixaria na tela um controle que não muda número
-   * nenhum.
+   * Os cards e gráficos do topo ficam SEM filtro de data: estoque é FOTO, não
+   * período. O seletor que existia aqui só alimentava os gráficos de visita
+   * no site, que saíram em 28/09 por falta de dado — mantê-lo deixaria na
+   * tela um controle que não muda número nenhum.
+   *
+   * As duas seções novas (04/12/2026, abaixo dos gráficos) SÃO por período —
+   * pedido do Jonatan — por isso o filtro de data mora só com elas.
    */
-  const { data } = useFetch<ImoveisData>("/api/imoveis");
+  const { since, until, setSince, setUntil, setPreset } = useDateRange();
+  // Os blocos de topo (por_tipo/por_bairro/estoque/desatualizados) não usam
+  // since/until na API — ir e voltar no filtro de data não refaz essas
+  // consultas com número diferente, só troca novas_captacoes/saidas_disponivel.
+  const { data } = useFetch<ImoveisData>(`/api/imoveis?since=${since}&until=${until}`);
   const [corretorFiltro, setCorretorFiltro] = useState("");
 
   const captadores = useMemo(() => {
@@ -133,6 +148,61 @@ export default function ImoveisPage() {
           bars={[{ key: "total", color: "#8b5cf6", label: "Imóveis" }]}
           layout="horizontal"
         />
+      </div>
+
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-gray-700">Movimentações do período</h3>
+        <DateFilter since={since} until={until} onSinceChange={setSince} onUntilChange={setUntil} onPreset={setPreset} />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl border border-gray-200 p-4">
+          <h3 className="text-sm font-semibold text-gray-700 mb-1 flex items-center gap-2">
+            <TrendingUp size={16} className="text-blue-500" /> Novas captações
+          </h3>
+          <p className="text-xs text-gray-500 mb-3">
+            {data.novas_captacoes.total} imóve{data.novas_captacoes.total === 1 ? "l" : "is"} captado
+            {data.novas_captacoes.total === 1 ? "" : "s"} no período
+            {data.novas_captacoes.por_unidade.length > 1 && (
+              <> — {data.novas_captacoes.por_unidade.map((u) => `${u.unidade}: ${u.total}`).join(" · ")}</>
+            )}
+          </p>
+          <DataTable
+            searchable
+            columns={[
+              { key: "ref", label: "Ref." },
+              { key: "endereco", label: "Endereço", format: (v) => (v as string) || "—" },
+              { key: "unidade", label: "Unidade" },
+              { key: "valor", label: "Valor", align: "right", format: (v) => fmtMoney(v as number) },
+              { key: "data", label: "Data", format: (v) => new Date(v as string).toLocaleDateString("pt-BR") },
+            ]}
+            data={data.novas_captacoes.lista}
+          />
+        </div>
+
+        <div className="bg-white rounded-xl border border-gray-200 p-4">
+          <h3 className="text-sm font-semibold text-gray-700 mb-1 flex items-center gap-2">
+            <TrendingDown size={16} className="text-red-500" /> Saíram de Disponível
+          </h3>
+          <p className="text-xs text-gray-500 mb-3">
+            {data.saidas_disponivel.total} imóve{data.saidas_disponivel.total === 1 ? "l" : "is"} saíram de
+            Disponível no período
+            {data.saidas_disponivel.por_unidade.length > 1 && (
+              <> — {data.saidas_disponivel.por_unidade.map((u) => `${u.unidade}: ${u.total}`).join(" · ")}</>
+            )}
+          </p>
+          <DataTable
+            searchable
+            columns={[
+              { key: "ref", label: "Ref." },
+              { key: "endereco", label: "Endereço", format: (v) => (v as string) || "—" },
+              { key: "unidade", label: "Unidade" },
+              { key: "valor", label: "Valor", align: "right", format: (v) => fmtMoney(v as number) },
+              { key: "data", label: "Data", format: (v) => new Date(v as string).toLocaleDateString("pt-BR") },
+            ]}
+            data={data.saidas_disponivel.lista}
+          />
+        </div>
       </div>
     </div>
   );

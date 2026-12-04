@@ -305,6 +305,30 @@ CREATE TABLE IF NOT EXISTS imovel_atualizacoes (
 );
 CREATE INDEX IF NOT EXISTS idx_imov_atu_imovel ON imovel_atualizacoes(imovel_id);
 CREATE INDEX IF NOT EXISTS idx_imov_atu_corretor ON imovel_atualizacoes(corretor_id);
+
+-- Foto do último estado conhecido (04/12/2026) — o importador compara a
+-- situação nova contra ESTA tabela (não contra `imoveis`, já sobrescrito) pra
+-- detectar quem saiu de Disponível. Ver scripts/add-imovel-eventos.js.
+CREATE TABLE IF NOT EXISTS imovel_situacao_snapshot (
+  imovel_id                BIGINT PRIMARY KEY,
+  locacao_venda            VARCHAR(4),
+  situacao_codigo_venda    SMALLINT,
+  situacao_codigo_locacao  SMALLINT,
+  atualizado_em            TIMESTAMP DEFAULT NOW()
+);
+
+-- Transições detectadas por diff entre importações (hoje só 'saiu_disponivel';
+-- novas captações não precisam de log, vêm direto de imovel_captadores.data).
+CREATE TABLE IF NOT EXISTS imovel_eventos (
+  id            SERIAL PRIMARY KEY,
+  imovel_id     BIGINT NOT NULL,
+  tipo          VARCHAR(20) NOT NULL,
+  operacao      CHAR(1),
+  detectado_em  TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_imovel_eventos_detectado ON imovel_eventos(detectado_em);
+CREATE INDEX IF NOT EXISTS idx_imovel_eventos_imovel ON imovel_eventos(imovel_id);
+CREATE INDEX IF NOT EXISTS idx_imovel_eventos_tipo ON imovel_eventos(tipo);
 CREATE INDEX IF NOT EXISTS idx_imov_atu_data ON imovel_atualizacoes(data);
 
 -- Formulário de atualização (KSI: imoveis_alt_temp). `altera_cadastrador` é a

@@ -2,12 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { corretoresDaUnidade, unidadeDoCorretor, IDS_DIRETORIA } from "@/lib/unidade";
+import { parseDateRange } from "@/lib/date-utils";
 
 export async function GET(req: NextRequest) {
   const session = getSession(req);
   if (!session) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   const sql = getDb();
+  // Só as duas seções novas (saídas de Disponível e novas captações) usam
+  // isto — o resto da tela é foto do momento, de propósito (ver comentário
+  // abaixo em `porTipo`).
+  const { since, until } = parseDateRange(req.nextUrl.searchParams);
   // Sem faixa de datas: estoque é foto do momento. O `since/until` que havia
   // aqui só servia aos gráficos de visita no site, que saíram por falta de dado.
   const corretorIds = await corretoresDaUnidade(sql, session.unidade, session.tipo);
@@ -194,7 +199,127 @@ export async function GET(req: NextRequest) {
     porUnidadeDesatualizados.set(u, (porUnidadeDesatualizados.get(u) || 0) + 1);
   }
 
+  /*
+   * NOVAS CAPTAÇÕES (04/12/2026) — mesma regra já validada em
+   * scripts/produtividade-mes.js: por CABEÇA (um captador = uma linha) e só
+   * conta se o IMÓVEL também foi CADASTRADO no período. Sem a segunda regra,
+   * remanejamento de carteira (imóvel antigo trocando de captador) apareceria
+   * como captação nova. `ic.data` é a data da captação no Kurole — por isso
+   * esta seção já segue o filtro temporal da tela sem precisar de histórico
+   * próprio, diferente de "saíram de Disponível" abaixo.
+   */
+  const novasCaptacoesRaw = await sql`
+    SELECT ic.imovel_id, ic.corretor_id, ic.locacao_venda AS operacao, ic.data AS data_evento,
+      i.codigo, i.endereco, i.bairro, i.valor, i.valor_locacao,
+      u.departamento_id AS dep_captador,
+      COUNT(*) OVER() AS total_geral
+    FROM imovel_captadores ic
+    JOIN imoveis i ON i.id = ic.imovel_id
+    LEFT JOIN corretores u ON u.id = ic.corretor_id
+    WHERE ic.removido_em IS NULL
+      AND ic.corretor_id != ALL(${idsExcluirDiretoria})
+      AND ic.data >= ${since} AND ic.data < ${until}::date + 1
+      AND i.data_cadastro >= ${since} AND i.data_cadastro < ${until}::date + 1
+      AND (${corretorIds}::int[] IS NULL OR ic.corretor_id = ANY(${corretorIds}::int[]))
+    ORDER BY ic.data DESC
+    LIMIT 500`;
+
+  const departamentosNovasCaptacoes = await sql`
+    SELECT ic.corretor_id, u.departamento_id AS dep_captador
+    FROM imovel_captadores ic
+    JOIN imoveis i ON i.id = ic.imovel_id
+    LEFT JOIN corretores u ON u.id = ic.corretor_id
+    WHERE ic.removido_em IS NULL
+      AND ic.corretor_id != ALL(${idsExcluirDiretoria})
+      AND ic.data >= ${since} AND ic.data < ${until}::date + 1
+      AND i.data_cadastro >= ${since} AND i.data_cadastro < ${until}::date + 1
+      AND (${corretorIds}::int[] IS NULL OR ic.corretor_id = ANY(${corretorIds}::int[]))`;
+
+  const totalGeralNovasCaptacoes = novasCaptacoesRaw.length ? Number(novasCaptacoesRaw[0].total_geral) : 0;
+
+  const novasCaptacoes = novasCaptacoesRaw.map((r) => ({
+    imovel_id: r.imovel_id,
+    ref: r.operacao + (r.codigo && r.codigo !== "0" ? r.codigo : String(r.imovel_id)),
+    endereco: [r.endereco, r.bairro].filter(Boolean).join(" - ") || null,
+    valor: Number(r.operacao === "V" ? r.valor : r.valor_locacao) || 0,
+    operacao: r.operacao,
+    data: r.data_evento,
+    unidade: unidadeDoCorretor(r.corretor_id, r.dep_captador),
+  }));
+
+  const porUnidadeNovasCaptacoes = new Map<string, number>();
+  for (const d of departamentosNovasCaptacoes) {
+    const u = unidadeDoCorretor(d.corretor_id, d.dep_captador);
+    porUnidadeNovasCaptacoes.set(u, (porUnidadeNovasCaptacoes.get(u) || 0) + 1);
+  }
+
+  /*
+   * SAÍRAM DE DISPONÍVEL (04/12/2026) — lê `imovel_eventos`, gravado pelo
+   * importador (scripts/import-ksi-fast.js, `detectarSaidasDisponivel`) por
+   * diff contra a foto do import anterior. `detectado_em` é a data em que O
+   * BI percebeu a mudança (quando rodou o import), não uma data do Kurole —
+   * ele não guarda quando um imóvel deixou de estar disponível.
+   *
+   * O captador aqui é o da FINALIDADE que saiu, não o "captador principal"
+   * usado em Desatualizados (que exige a finalidade estar NO AR — aqui ela
+   * já não está mais, é o evento em si).
+   */
+  const saidasDisponivelRaw = await sql`
+    WITH captador_evento AS (
+      SELECT DISTINCT ON (ic.imovel_id, ic.locacao_venda) ic.imovel_id, ic.locacao_venda, ic.corretor_id
+      FROM imovel_captadores ic
+      WHERE ic.removido_em IS NULL AND ic.corretor_id != ALL(${idsExcluirDiretoria})
+      ORDER BY ic.imovel_id, ic.locacao_venda, ic.percentual DESC NULLS LAST, ic.data DESC NULLS LAST
+    )
+    SELECT ev.imovel_id, ev.operacao, ev.detectado_em,
+      i.codigo, i.endereco, i.bairro, i.valor, i.valor_locacao,
+      ce.corretor_id, u.departamento_id AS dep_captador,
+      COUNT(*) OVER() AS total_geral
+    FROM imovel_eventos ev
+    JOIN imoveis i ON i.id = ev.imovel_id
+    LEFT JOIN captador_evento ce ON ce.imovel_id = ev.imovel_id AND ce.locacao_venda = ev.operacao
+    LEFT JOIN corretores u ON u.id = ce.corretor_id
+    WHERE ev.tipo = 'saiu_disponivel'
+      AND ev.detectado_em >= ${since} AND ev.detectado_em < ${until}::date + 1
+      AND (${corretorIds}::int[] IS NULL OR ce.corretor_id = ANY(${corretorIds}::int[]))
+    ORDER BY ev.detectado_em DESC
+    LIMIT 500`;
+
+  const departamentosSaidasDisponivel = await sql`
+    WITH captador_evento AS (
+      SELECT DISTINCT ON (ic.imovel_id, ic.locacao_venda) ic.imovel_id, ic.locacao_venda, ic.corretor_id
+      FROM imovel_captadores ic
+      WHERE ic.removido_em IS NULL AND ic.corretor_id != ALL(${idsExcluirDiretoria})
+      ORDER BY ic.imovel_id, ic.locacao_venda, ic.percentual DESC NULLS LAST, ic.data DESC NULLS LAST
+    )
+    SELECT ce.corretor_id, u.departamento_id AS dep_captador
+    FROM imovel_eventos ev
+    LEFT JOIN captador_evento ce ON ce.imovel_id = ev.imovel_id AND ce.locacao_venda = ev.operacao
+    LEFT JOIN corretores u ON u.id = ce.corretor_id
+    WHERE ev.tipo = 'saiu_disponivel'
+      AND ev.detectado_em >= ${since} AND ev.detectado_em < ${until}::date + 1
+      AND (${corretorIds}::int[] IS NULL OR ce.corretor_id = ANY(${corretorIds}::int[]))`;
+
+  const totalGeralSaidasDisponivel = saidasDisponivelRaw.length ? Number(saidasDisponivelRaw[0].total_geral) : 0;
+
+  const saidasDisponivel = saidasDisponivelRaw.map((r) => ({
+    imovel_id: r.imovel_id,
+    ref: r.operacao + (r.codigo && r.codigo !== "0" ? r.codigo : String(r.imovel_id)),
+    endereco: [r.endereco, r.bairro].filter(Boolean).join(" - ") || null,
+    valor: Number(r.operacao === "V" ? r.valor : r.valor_locacao) || 0,
+    operacao: r.operacao,
+    data: r.detectado_em,
+    unidade: unidadeDoCorretor(r.corretor_id, r.dep_captador),
+  }));
+
+  const porUnidadeSaidasDisponivel = new Map<string, number>();
+  for (const d of departamentosSaidasDisponivel) {
+    const u = unidadeDoCorretor(d.corretor_id, d.dep_captador);
+    porUnidadeSaidasDisponivel.set(u, (porUnidadeSaidasDisponivel.get(u) || 0) + 1);
+  }
+
   return NextResponse.json({
+    periodo: { since, until },
     por_tipo: porTipo,
     por_bairro: porBairro,
     estoque: estoque[0],
@@ -202,6 +327,16 @@ export async function GET(req: NextRequest) {
       total: totalGeralDesatualizados,
       por_unidade: [...porUnidadeDesatualizados.entries()].map(([unidade, total]) => ({ unidade, total })).sort((a, b) => b.total - a.total),
       lista: desatualizados,
+    },
+    novas_captacoes: {
+      total: totalGeralNovasCaptacoes,
+      por_unidade: [...porUnidadeNovasCaptacoes.entries()].map(([unidade, total]) => ({ unidade, total })).sort((a, b) => b.total - a.total),
+      lista: novasCaptacoes,
+    },
+    saidas_disponivel: {
+      total: totalGeralSaidasDisponivel,
+      por_unidade: [...porUnidadeSaidasDisponivel.entries()].map(([unidade, total]) => ({ unidade, total })).sort((a, b) => b.total - a.total),
+      lista: saidasDisponivel,
     },
   });
 }
