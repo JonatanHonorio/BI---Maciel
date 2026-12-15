@@ -376,10 +376,20 @@ export default function ContratoForm({
       ...valor,
       corretor_nome: texto,
       corretor_id: achado?.id ?? null,
-      // A unidade acompanha o corretor, mas só quando ainda não foi definida ou
-      // quando o corretor tem lotação conhecida — negócio de Diretoria e
-      // Lançamento fica com a unidade escolhida à mão.
-      unidade: achado?.unidade || valor.unidade,
+      /*
+       * A unidade acompanha o corretor só quando ela é uma das unidades do
+       * fechamento. Quem está num setor — Administrativo, Jurídico, Seguro,
+       * Manutenção, Secretaria Comercial, CPD, TI — entra com a unidade
+       * escolhida à mão, porque setor não é unidade. São 79 dos 203 nomes
+       * ativos da lista (15/12/2026).
+       *
+       * Até 15/12/2026 o setor era copiado para o campo assim mesmo, e aí o
+       * card não salvava: "Manutenção" não está em UNIDADES_FECHAMENTO e a
+       * API devolvia "unidade inválida", sem o select mostrar nada de errado.
+       * Foi o que travou a Cristina Krysztal (Secretaria Comercial lançada em
+       * "Manutenção" no Kurole) num contrato de locação.
+       */
+      unidade: achado && unidades.includes(achado.unidade) ? achado.unidade : valor.unidade,
       tipo: achado?.tipo ?? valor.tipo,
     });
   };
