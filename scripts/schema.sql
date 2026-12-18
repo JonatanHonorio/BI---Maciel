@@ -452,3 +452,35 @@ CREATE TABLE IF NOT EXISTS fechamento_pagamentos (
   criado_por INTEGER REFERENCES usuarios_bi(id)
 );
 CREATE INDEX IF NOT EXISTS idx_fpag_negcorr ON fechamento_pagamentos(negocio_corretor_id);
+
+-- Log de acesso ao CONTATO DO PROPRIETÁRIO (18/12/2026). Vem de
+-- `log_colab_prop` no Kurole ("log de acesso dos colab. aos proprietarios
+-- dos imoveis"), a tabela por trás da tela "Acesso aos proprietários".
+-- Serve ao aviso diário de segurança: a Maciel limita ~30 visualizações por
+-- corretor por dia e quer saber quem passou de 20, porque contato de
+-- proprietário é dado sensível e a casa contrata corretor o ano todo.
+--
+-- Só os últimos 120 dias entram, e o importador apaga o que fica para trás
+-- (ver PODA em import-ksi-fast.js): o histórico inteiro são 377 mil linhas
+-- desde 2022 e o projeto Neon está em 82% do teto de 512 MB.
+--
+-- `proprietario_id` vem ZERADO em 82% das linhas (todo o caminho
+-- "KSI - Prop. List."), então contar proprietário por esse id não funciona —
+-- a contagem que vale é imóveis distintos no dia, que é também o que a tela
+-- do Kurole mostra.
+CREATE TABLE IF NOT EXISTS acessos_proprietario (
+  id INTEGER PRIMARY KEY,
+  imovel_id INTEGER,
+  proprietario_id INTEGER,
+  corretor_id INTEGER,
+  unidade_id INTEGER,
+  departamento_id INTEGER,
+  ordem_id INTEGER,
+  locacao_venda VARCHAR(16),
+  data TIMESTAMP,
+  ip VARCHAR(45),
+  app BOOLEAN DEFAULT false,
+  origem VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS idx_acessoprop_data ON acessos_proprietario(data);
+CREATE INDEX IF NOT EXISTS idx_acessoprop_corretor_data ON acessos_proprietario(corretor_id, data);

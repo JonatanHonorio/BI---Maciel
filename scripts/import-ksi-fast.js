@@ -19,6 +19,15 @@ const BATCH_SIZE = 100;
 const CORTE_HISTORICO = new Date(Date.now() - 365 * 24 * 3600 * 1000)
   .toISOString().slice(0, 10);
 
+// Log de acesso ao contato do proprietario: janela mais curta ainda (120
+// dias). Sao 377 mil linhas desde 2022 e o aviso diario de seguranca so
+// precisa do mes corrente mais a folga para comparar com as semanas
+// anteriores. O que fica para tras e APAGADO no fim da importacao (ver
+// podarAcessos), senao a tabela cresceria para sempre mesmo com o corte na
+// entrada.
+const CORTE_ACESSOS = new Date(Date.now() - 120 * 24 * 3600 * 1000)
+  .toISOString().slice(0, 10);
+
 const TABLES_TO_IMPORT = [
   "usuarios", "clientes", "imoveis", "ordem_atendimento",
   "ordem_atendimento_releases", "ordem_atendimento_utm",
@@ -29,6 +38,9 @@ const TABLES_TO_IMPORT = [
   // Proprietario do imovel + dado civil/bancario do cliente: entraram em
   // 25/09/2026 para o Kanban de contratos preencher o vendedor pela referencia.
   "clientes_imoveis", "estado_civil",
+  // Acesso ao contato do proprietario: entrou em 18/12/2026 para o aviso
+  // diario de seguranca (quem passou de 20 proprietarios no dia).
+  "log_colab_prop",
 ];
 
 /*
@@ -158,6 +170,24 @@ function mapRow(table, columns, v) {
     const d = sd(v,c("data"));
     if (!d || d < CORTE_HISTORICO) return null;
     return [sn(v,c("id")), sn(v,c("id_imovel")), sn(v,c("id_usuario")), sn(v,c("id_usuario_trocou")), d];
+  } else if (table === "log_colab_prop") {
+    /*
+     * Log de quem abriu o CONTATO DO PROPRIETARIO, por imovel e por dia.
+     * E a tabela da tela "Acesso aos proprietarios" do Kurole e a fonte do
+     * aviso diario de seguranca (scripts/acessos-proprietarios-alerta.js).
+     *
+     * `id_proprietario` vem ZERADO em 82% das linhas — todo o caminho
+     * "KSI - Prop. List." grava 0 ali. Quem conta proprietario por esse id
+     * acha que ninguem abriu nada: a contagem que vale e imovel distinto,
+     * que e tambem o que a tela do Kurole mostra.
+     *
+     * `origem` separa as duas portas: "KSI - Prop. List." (a lista, onde o
+     * teto de 30/dia e aplicado) e "KSI - Ctr. Loc." (a tela do contrato de
+     * locacao, que nao tem teto nenhum).
+     */
+    const d = sd(v,c("data_now"));
+    if (!d || d < CORTE_ACESSOS) return null;
+    return [sn(v,c("id")), sn(v,c("id_imovel")), sn(v,c("id_proprietario")), sn(v,c("id_usuario")), sn(v,c("id_unidade")), sn(v,c("id_departamento")), sn(v,c("id_ordem")), sv(v,c("locacao_venda")), d, sv(v,c("ip")), !!sn(v,c("flag_app")), sv(v,c("origem"))];
   } else if (table === "imoveis_alt_temp") {
     // Formulario de atualizacao. `altera_cadastrador` indica que a atualizacao
     // transfere a captacao — a regra da campanha esta implementada aqui dentro.
@@ -241,6 +271,7 @@ const QUERIES = {
   midia: { cols: 3, sql: (n) => `INSERT INTO midias (id,nome,ativo) VALUES ${n} ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome` },
   temperatura: { cols: 4, sql: (n) => `INSERT INTO temperaturas (id,nome,cor,ordem) VALUES ${n} ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome,cor=EXCLUDED.cor` },
   pre_aten: { cols: 9, sql: (n) => `INSERT INTO pre_atendimentos (id,origem_id,finalidade_id,corretor_destino_id,cliente_id,lead_id,descricao,data,pendente) VALUES ${n} ON CONFLICT (id) DO NOTHING` },
+  log_colab_prop: { cols: 12, sql: (n) => `INSERT INTO acessos_proprietario (id,imovel_id,proprietario_id,corretor_id,unidade_id,departamento_id,ordem_id,locacao_venda,data,ip,app,origem) VALUES ${n} ON CONFLICT (id) DO NOTHING` },
   edificio: { cols: 10, sql: (n) => `INSERT INTO empreendimentos (id,nome,endereco,bairro,cidade,estado,tipo,lancamento,status_id,valor_condominio) VALUES ${n} ON CONFLICT (id) DO UPDATE SET nome=EXCLUDED.nome` },
 };
 
@@ -393,10 +424,11 @@ async function processFile(filePath) {
 
   const fileStream = fs.createReadStream(filePath);
   const gunzip = zlib.createGunzip();
-  // O dump vem com `SET NAMES latin1` — decodificar como latin1, senão os
-  // acentos viram U+FFFD ("Jo�o" em vez de "João"). Confirmado no dump de 22/08/2026.
+  // O dump vem com `SET NAMES utf8mb4` — decodificar como utf8. Decodificar como
+  // latin1 (como este script fazia até 09/12/2026) duplo-codifica os acentos
+  // ("São" grava como "SÃ£o"). Confirmado comparando os bytes reais do dump.
   const decoded = fileStream.pipe(gunzip).pipe(lineSkipper);
-  decoded.setEncoding("latin1");
+  decoded.setEncoding("utf8");
   const rl = readline.createInterface({ input: decoded, crlfDelay: Infinity });
 
   let insertBuffer = "";
@@ -476,11 +508,28 @@ async function processFile(filePath) {
 
   await marcarRemovidos();
   await detectarSaidasDisponivel();
+  await podarAcessos();
 
   try {
     await client.query(`INSERT INTO importacoes (tipo,arquivo,registros,status) VALUES ($1,$2,$3,$4)`,
       ['ksi', filePath, Object.values(stats).reduce((a, b) => a + b, 0), 'ok']);
   } catch (e) {}
+}
+
+/**
+ * Apaga o log de acesso ao proprietario mais velho que a janela (120 dias).
+ *
+ * O corte na ENTRADA (CORTE_ACESSOS no mapRow) impede linha velha de entrar,
+ * mas nao tira a que ja esta aqui: sem esta poda a tabela so cresceria, e o
+ * projeto Neon esta em 82% do teto de 512 MB. Diferente de `removido_em`,
+ * aqui e DELETE mesmo — nao e "sumiu do Kurole", e "saiu da janela".
+ */
+async function podarAcessos() {
+  const r = await client.query(
+    `DELETE FROM acessos_proprietario WHERE data < $1`, [CORTE_ACESSOS]);
+  const { rows: [{ n }] } = await client.query(
+    `SELECT count(*)::int n FROM acessos_proprietario`);
+  console.log(`\n🔒 Acesso a proprietarios: ${n.toLocaleString()} linhas na janela de 120 dias (${r.rowCount} podada(s))`);
 }
 
 /**
