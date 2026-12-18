@@ -8,7 +8,18 @@
 const { neon } = require("@neondatabase/serverless");
 require("dotenv").config({ path: ".env.local" });
 
-const sql = neon(process.env.DATABASE_URL);
+const rawSql = neon(process.env.DATABASE_URL);
+// O driver HTTP da Neon faz 1 requisição por INSERT; uma queda de rede momentânea ("fetch failed") derrubava a rodada inteira.
+const sql = async (strings, ...values) => {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      return await rawSql(strings, ...values);
+    } catch (err) {
+      if (tentativa >= 4 || !/fetch failed/i.test(String(err))) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * (tentativa + 1)));
+    }
+  }
+};
 const TOKEN = process.env.META_ADS_ACCESS_TOKEN;
 const ACCOUNT = process.env.META_ADS_ACCOUNT_ID;
 const API_VERSION = "v21.0";

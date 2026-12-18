@@ -7,28 +7,49 @@ const pool = new Pool({connectionString: process.env.DATABASE_URL});
 // Read CSV
 const dlPath = 'C:\\Users\\Jonatan Honório\\Downloads';
 const files = fs.readdirSync(dlPath);
-const csvFile = files.find(f => f.includes('Visitas Agendadas'));
+const csvCandidates = files.filter(f => f.toLowerCase().includes('visitas_agendadas') || f.toLowerCase().includes('visitas agendadas'));
+// Pick most recently modified
+const csvFile = csvCandidates.sort((a,b) => fs.statSync(dlPath+'\\'+b).mtimeMs - fs.statSync(dlPath+'\\'+a).mtimeMs)[0];
 if (!csvFile) { console.error('CSV not found!'); process.exit(1); }
 
 console.log(`Reading: ${csvFile}`);
 const data = fs.readFileSync(dlPath + '\\' + csvFile, 'utf-8');
-const lines = data.split('\n').filter(l => l.trim());
 
-function parseCSV(line) {
-  const fields = []; let field = ''; let inQuote = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') { inQuote = !inQuote; continue; }
-    if (ch === ',' && !inQuote) { fields.push(field); field = ''; continue; }
+// Multiline-aware CSV parser
+function parseAllCSV(text) {
+  const rows = []; let fields = []; let field = ''; let inQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuote) {
+      if (ch === '"' && i+1 < text.length && text[i+1] === '"') { field += '"'; i++; continue; }
+      if (ch === '"') { inQuote = false; continue; }
+      field += ch; continue;
+    }
+    if (ch === '"') { inQuote = true; continue; }
+    if (ch === ',') { fields.push(field); field = ''; continue; }
+    if (ch === '\n' || (ch === '\r' && text[i+1] === '\n')) {
+      if (ch === '\r') i++;
+      fields.push(field); field = '';
+      if (fields.length > 1) rows.push(fields);
+      fields = []; continue;
+    }
+    if (ch === '\r') {
+      fields.push(field); field = '';
+      if (fields.length > 1) rows.push(fields);
+      fields = []; continue;
+    }
     field += ch;
   }
-  fields.push(field);
-  return fields;
+  if (fields.length > 0 || field) { fields.push(field); if (fields.length > 1) rows.push(fields); }
+  return rows;
 }
 
-const header = parseCSV(lines[0]);
+const allRows = parseAllCSV(data);
+const header = allRows[0];
+const lines = allRows.slice(1);
 const idx = {};
-header.forEach((h, i) => idx[h] = i);
+header.forEach((h, i) => idx[h.trim()] = i);
+console.log(`Parsed ${lines.length} data rows, ${header.length} columns`);
 
 // Parse English date format: "May 12, 2026, 3:00 PM" -> Date
 function parseDate(str) {
@@ -58,23 +79,25 @@ function translateTipo(tipo) {
 (async () => {
   // Extract all visits
   const visitas = [];
-  for (let i = 1; i < lines.length; i++) {
-    const fields = parseCSV(lines[i]);
-    if (fields[idx.visita_agendada] !== 'TRUE') continue;
+  for (let i = 0; i < lines.length; i++) {
+    const fields = lines[i];
+    const visitaAgendada = (fields[idx.visita_agendada] || '').trim().toLowerCase();
+    if (visitaAgendada !== 'true') continue;
 
-    const nome = (fields[idx.nome] || '').trim();
-    const email = (fields[idx.email] || '').trim();
-    const tipoTransacao = translateTipo((fields[idx.tipo_transacao] || '').trim());
-    const origem = (fields[idx.origem] || '').trim();
-    const status = (fields[idx.status] || '').trim();
-    const dataCriacao = parseDate(fields[idx.data_criacao]);
-    const dataVisita = parseDate(fields[idx.last_visit_request_time]) || dataCriacao;
-    const qtdVisitas = parseInt(fields[idx.qtd_visitas]) || 1;
-    const summary = (fields[idx.conversation_summary] || '').trim();
+    const f = (key) => (idx[key] !== undefined ? (fields[idx[key]] || '') : '').trim();
+    const nome = f('nome');
+    const email = f('email');
+    const tipoTransacao = translateTipo(f('tipo_transacao'));
+    const origem = f('origem');
+    const status = f('status');
+    const dataCriacao = parseDate(f('data_criacao'));
+    const dataVisita = parseDate(f('last_visit_request_time')) || dataCriacao;
+    const qtdVisitas = parseInt(f('qtd_visitas')) || 1;
+    const summary = f('conversation_summary');
     const localizacao = extractLocation(summary);
-    const bairro = (fields[idx.bairro_imovel] || '').trim();
-    const cidade = (fields[idx.cidade_imovel] || '').trim();
-    const idImovel = (fields[idx.id_imovel] || '').trim();
+    const bairro = f('bairro_imovel');
+    const cidade = f('cidade_imovel');
+    const idImovel = f('id_imovel');
 
     if (!nome) continue;
 

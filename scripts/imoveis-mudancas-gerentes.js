@@ -64,17 +64,22 @@ const fmtMoney = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimum
 const ref = (operacao, codigo, imovelId) => operacao + ((codigo && codigo !== '0') ? codigo : String(imovelId));
 
 const SQL_NOVAS_CAPTACOES = `
-  SELECT ic.imovel_id, ic.corretor_id, ic.locacao_venda AS operacao, ic.data AS data_evento,
+  WITH captacao_evento AS (
+    SELECT DISTINCT ON (ic.imovel_id, ic.locacao_venda) ic.imovel_id, ic.locacao_venda, ic.corretor_id, ic.data
+    FROM imovel_captadores ic
+    WHERE ic.removido_em IS NULL
+      AND ic.corretor_id != ALL($3::int[])
+      AND ic.data >= $1 AND ic.data < $2
+    ORDER BY ic.imovel_id, ic.locacao_venda, ic.percentual DESC NULLS LAST, ic.data DESC NULLS LAST
+  )
+  SELECT ce.imovel_id, ce.corretor_id, ce.locacao_venda AS operacao, ce.data AS data_evento,
     i.codigo, i.endereco, i.bairro, i.valor, i.valor_locacao,
     u.departamento_id AS dep_captador
-  FROM imovel_captadores ic
-  JOIN imoveis i ON i.id = ic.imovel_id
-  LEFT JOIN corretores u ON u.id = ic.corretor_id
-  WHERE ic.removido_em IS NULL
-    AND ic.corretor_id != ALL($3::int[])
-    AND ic.data >= $1 AND ic.data < $2
-    AND i.data_cadastro >= $1 AND i.data_cadastro < $2
-  ORDER BY ic.data DESC`;
+  FROM captacao_evento ce
+  JOIN imoveis i ON i.id = ce.imovel_id
+  LEFT JOIN corretores u ON u.id = ce.corretor_id
+  WHERE i.data_cadastro >= $1 AND i.data_cadastro < $2
+  ORDER BY ce.data DESC`;
 
 const SQL_SAIDAS_DISPONIVEL = `
   WITH captador_evento AS (
