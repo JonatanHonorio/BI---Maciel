@@ -108,20 +108,39 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
   const rateio = await q(`
     SELECT n.id negocio, p.tipo, rc.papel, n.valor::float valor,
            coalesce(c.nome_comercial, c.nome, rc.nome_livre) nome,
-           rc.corretor_id, c.departamento_id dep
+           rc.corretor_id, c.departamento_id dep, c.ativo
       FROM fechamento_periodos p
       JOIN fechamento_negocios n ON n.periodo_id = p.id
       JOIN fechamento_negocio_corretores rc ON rc.negocio_id = n.id
       LEFT JOIN corretores c ON c.id = rc.corretor_id
      WHERE ${DENTRO} AND rc.papel IN ('fechamento','levantamento')`, [INI, FIM]);
 
-  const porPapel = new Map();           // negocio|papel -> nº de cabeças
+  // negocio|papel -> nº de cabeças. Conta PESSOA, não linha: a mesma pessoa
+  // lançada duas vezes no mesmo papel do mesmo negócio vale uma. Acontece (a
+  // MICAELE MOSTI está em dobro em três negócios de set/26) e, contando linha,
+  // ela ficava com 2/3 do negócio e a parceira com 1/3 em vez de meio a meio.
+  const chavePessoa = r => r.corretor_id != null
+    ? `id:${r.corretor_id}`
+    : `nome:${String(r.nome || "").trim().toLowerCase()}`;
+  const pessoasPorPapel = new Map();
   for (const r of rateio) {
     const k = `${r.negocio}|${r.papel}`;
-    porPapel.set(k, (porPapel.get(k) || 0) + 1);
+    if (!pessoasPorPapel.has(k)) pessoasPorPapel.set(k, new Set());
+    pessoasPorPapel.get(k).add(chavePessoa(r));
   }
+  const porPapel = new Map([...pessoasPorPapel].map(([k, pessoas]) => [k, pessoas.size]));
+  /* Empate exato acontece: em jan/26 a captação de venda do Vista Verde deu o
+   * mesmo número e o mesmo centavo para a Suely Andrade e para a Fabiana
+   * Oliveira (as 31 vendas do Parque Floresta são todas barrinha entre as
+   * duas). Sem desempate a ordem era a que o banco devolvesse. Regra do
+   * Jonatan (09/12/2026): no empate fica na frente quem continua na casa;
+   * depois, ordem alfabética. */
+  const desempate = (a, b) =>
+    Number(b.ativo !== false) - Number(a.ativo !== false) ||
+    String(a.nome).localeCompare(String(b.nome), "pt-BR");
   const ranking = (tipo, papel) => {
     const acc = new Map();
+    const vistos = new Set();
     for (const r of rateio) {
       if (r.tipo !== tipo || r.papel !== papel) continue;
       // Nome digitado (sem cadastro) FICA: é produção real de quem saiu da
@@ -129,14 +148,22 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
       // departamento que não é de unidade.
       if (r.corretor_id != null &&
           (IDS_DIRETORIA.includes(Number(r.corretor_id)) || !ehDeUnidade(r.dep))) continue;
-      const cabecas = porPapel.get(`${r.negocio}|${r.papel}`) || 1;
+      const k = `${r.negocio}|${r.papel}`;
+      const vez = `${k}|${chavePessoa(r)}`;
+      if (vistos.has(vez)) continue;              // linha em dobro no papel
+      vistos.add(vez);
+      const cabecas = porPapel.get(k) || 1;
       const nome = (r.nome || "(sem nome)").trim();
-      const a = acc.get(nome) || { nome, neg: 0, valor: 0, semCadastro: r.corretor_id == null };
+      const a = acc.get(nome) || {
+        nome, neg: 0, valor: 0,
+        semCadastro: r.corretor_id == null,
+        ativo: r.corretor_id == null ? true : Number(r.ativo) === 1,
+      };
       a.neg += 1 / cabecas;
       a.valor += Number(r.valor) / cabecas;
       acc.set(nome, a);
     }
-    return [...acc.values()].sort((x, y) => y.valor - x.valor);
+    return [...acc.values()].sort((x, y) => y.valor - x.valor || y.neg - x.neg || desempate(x, y));
   };
 
   // ─────────── 4. períodos que nunca foram enviados

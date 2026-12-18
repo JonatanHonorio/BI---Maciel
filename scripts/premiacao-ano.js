@@ -15,7 +15,17 @@
  * NÃO se aplica o corte "só negócio da própria unidade". Esse corte existe
  * para o pódio mensal DA UNIDADE; num prêmio da casa inteira ele apagaria
  * negócio de verdade só porque foi lançado no fechamento de outra unidade.
- * No pódio mês a mês, que é por unidade, o corte vale — lá ele é a regra.
+ * No pódio mês a mês o corte vale, mas pela unidade DA ÉPOCA — decisão do
+ * Jonatan em 10/12/2026, depois de a Tatiane comparar o relatório com os
+ * fechamentos assinados de dezembro. São duas coisas ao mesmo tempo: quem
+ * trocou de unidade continua no pódio do mês em que produziu (Pedro Felix no
+ * Urbanova de dezembro), e quem é de outra unidade e entrou só em parceria
+ * NÃO disputa o pódio da unidade (a Suely é do Vista Verde e não concorre no
+ * Urbanova). Quem trocou está em MUDOU_DE_UNIDADE, aqui em cima.
+ *
+ * E empate é empate: os empatados ganham juntos. É como o CPD já escreve à
+ * mão — no fechamento de maio/2026 do Vista Verde o captador do mês saiu como
+ * "KARINE E RICARDO (3 CAPTAÇÕES CADA)".
  */
 require("dotenv").config({ path: ".env.local" });
 const fs = require("fs");
@@ -52,6 +62,36 @@ const lotacao = (id, dep) => {
   return s;
 };
 const nomeOk = (id, n) => { const c = CM.nome_por_corretor?.[String(id)]; return c && c.de === n ? c.para : n; };
+
+/* ─── Lotação com data ────────────────────────────────────────────────────
+ * O Kurole guarda só a unidade de HOJE, então quem troca de unidade reescreve
+ * o próprio passado — ver [[leads_departamento_sem_historico]]. No pódio
+ * mensal isso aparecia de duas formas opostas, as duas erradas:
+ *   · o Pedro Felix sumia do Urbanova de dez/25, onde fez R$ 38 mil dos
+ *     R$ 39,2 mil do mês, porque hoje está na Locação Satélite;
+ *   · e, quando o corte de unidade foi desligado, a Suely (Vista Verde)
+ *     aparecia como captadora campeã do Urbanova — parceria, não produção
+ *     da unidade. Foi o que o Jonatan barrou em 10/12/2026.
+ * O certo é a unidade DA ÉPOCA. Esta lista é curada à mão: entra quem tem um
+ * bloco contínuo de meses numa unidade e outro bloco contínuo na seguinte,
+ * sem sobreposição. Parceria é o contrário — pontual e espalhada pelo ano —
+ * e essa continua fora do pódio da outra unidade.
+ * 'ate' é o último mês (inclusive) na unidade antiga.
+ * Conferida contra os fechamentos assinados de dez/25 (Andrômeda e Urbanova)
+ * e de maio/26 (Vista Verde). */
+const MUDOU_DE_UNIDADE = {
+  840: [{ ate: "2026-06", unidade: "Urbanova" }],     // Pedro Chaffy H. R. Felix → Locação Satélite
+  303: [{ ate: "2026-01", unidade: "Satélite" }],     // Thomaz Lemes → Locação Esplanada
+  755: [{ ate: "2026-05", unidade: "Satélite" }],     // Wellington B. de Oliveira → Gerente Locação Esplanada
+  235: [{ ate: "2026-08", unidade: "Satélite" }],     // Fabiana Farias → Vendas Esplanada
+  927: [{ ate: "2026-10", unidade: "Vista Verde" }],  // Samuel Felix de Paula → Gerente Locação Dutra (13/11/2026)
+  432: [{ ate: "2026-01", unidade: "Urbanova" }],     // Rogério Silva → Vendas Satélite
+};
+/** Unidade do corretor NAQUELE mês (ym = "AAAA-MM"), não a de hoje. */
+const unidadeNaEpoca = (id, ym, lot) => {
+  for (const p of MUDOU_DE_UNIDADE[Number(id)] || []) if (ym <= p.ate) return p.unidade;
+  return lot ? lot.unidade : null;
+};
 
 /* Nome em caixa alta é como veio do Kurole, não é grito. Num relatório que vai
  * para a festa, "PEDRO CHAFFY..." ao lado de "Paulo Madeira" fica feio. */
@@ -91,7 +131,7 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
   const rateio = await q(`
     SELECT n.id negocio, p.tipo, p.unidade, to_char(p.competencia,'YYYY-MM') ym, rc.papel,
            n.valor::float valor, coalesce(c.nome_comercial, c.nome, rc.nome_livre) nome,
-           rc.corretor_id, c.departamento_id dep
+           rc.corretor_id, c.departamento_id dep, c.ativo
       FROM fechamento_periodos p
       JOIN fechamento_negocios n ON n.periodo_id = p.id
       JOIN fechamento_negocio_corretores rc ON rc.negocio_id = n.id
@@ -107,12 +147,27 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
 
   await pool.end();
 
-  // Cabeças por linha de papel: negócio a dois vale meio para cada.
-  const cabecas = new Map();
+  // Cabeças por papel: negócio a dois vale meio para cada. Conta PESSOA, não
+  // linha — a mesma pessoa lançada duas vezes no mesmo papel do mesmo negócio
+  // vale uma. Acontece de verdade: a MICAELE MOSTI está em dobro em três
+  // negócios de set/26 (a pendência dos R$ 4.200) e, contando linha, ela ficava
+  // com 2/3 do negócio e a Elenice com 1/3, em vez de meio a meio. É a mesma
+  // dedupe que o /ranking já faz em `src/lib/ranking.ts`.
+  const nomeCorretor = new Map(), depCorretor = new Map();
+  for (const r of rateio) if (r.corretor_id != null) {
+    nomeCorretor.set(Number(r.corretor_id), nomeOk(r.corretor_id, (r.nome || "").trim()));
+    depCorretor.set(Number(r.corretor_id), r.dep);
+  }
+  const chavePessoa = r => r.corretor_id != null
+    ? `id:${r.corretor_id}`
+    : `nome:${String(r.nome || "").trim().toLowerCase()}`;
+  const pessoasPorPapel = new Map();
   for (const r of rateio) {
     const k = `${r.negocio}|${r.papel}`;
-    cabecas.set(k, (cabecas.get(k) || 0) + 1);
+    if (!pessoasPorPapel.has(k)) pessoasPorPapel.set(k, new Set());
+    pessoasPorPapel.get(k).add(chavePessoa(r));
   }
+  const cabecas = new Map([...pessoasPorPapel].map(([k, pessoas]) => [k, pessoas.size]));
 
   /**
    * @param filtro    recorte extra (mês, unidade)
@@ -122,6 +177,7 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
    */
   const somar = (tipo, papel, { filtro = () => true, mesma = false, soCadastro = false } = {}) => {
     const acc = new Map();
+    const vistos = new Set();          // negócio|papel|pessoa já contado
     for (const r of rateio) {
       if (r.tipo !== tipo || r.papel !== papel || !filtro(r)) continue;
       if (r.corretor_id == null) { if (soCadastro) continue; }
@@ -131,14 +187,19 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
       }
       const lot = r.corretor_id == null ? null : lotacao(r.corretor_id, r.dep);
       if (r.corretor_id != null && !lot) continue;             // CPD, Contratos, Secretaria
-      if (mesma && (!lot || lot.unidade !== r.unidade)) continue;
-      const cab = cabecas.get(`${r.negocio}|${r.papel}`) || 1;
+      if (mesma && unidadeNaEpoca(r.corretor_id, r.ym, lot) !== r.unidade) continue;
+      const k = `${r.negocio}|${r.papel}`;
+      const vez = `${k}|${chavePessoa(r)}`;
+      if (vistos.has(vez)) continue;   // linha em dobro no mesmo papel
+      vistos.add(vez);
+      const cab = cabecas.get(k) || 1;
       const nome = titulo(nomeOk(r.corretor_id, (r.nome || "(sem nome)").trim()));
       const a = acc.get(nome) || {
         nome, neg: 0, valor: 0,
         unidade: lot ? lot.unidade : "digitado",
         gerente: !!(lot && lot.gerente),
         semCadastro: r.corretor_id == null,
+        ativo: r.corretor_id == null ? true : Number(r.ativo) === 1,
       };
       a.neg += 1 / cab;
       a.valor += Number(r.valor) / cab;
@@ -146,8 +207,48 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
     }
     return [...acc.values()];
   };
-  const porValor = l => [...l].sort((a, b) => b.valor - a.valor || b.neg - a.neg);
-  const porQtd = l => [...l].sort((a, b) => b.neg - a.neg || b.valor - a.valor);
+  /* Empate exato existe e não é teórico: em jan/26 a captação de venda do
+   * Vista Verde deu 5,5 negócios e o MESMO centavo para a Suely Andrade e para
+   * a Fabiana Oliveira — as 31 vendas do Parque Floresta estão todas barrinha
+   * entre as duas. Sem critério de desempate o 1º lugar saía na ordem em que o
+   * banco devolveu as linhas e podia trocar de dono a cada geração do
+   * relatório. Decisão do Jonatan em 09/12/2026: no empate fica com o prêmio
+   * quem continua na casa (a Fabiana saiu da empresa). Depois disso, ordem
+   * alfabética — só para o resultado não ser sorteio. */
+  const desempate = (a, b) =>
+    Number(b.ativo !== false) - Number(a.ativo !== false) ||
+    String(a.nome).localeCompare(String(b.nome), "pt-BR");
+  const porValor = l => [...l].sort((a, b) => b.valor - a.valor || b.neg - a.neg || desempate(a, b));
+  const porQtd = l => [...l].sort((a, b) => b.neg - a.neg || b.valor - a.valor || desempate(a, b));
+
+  /* Empate é empate: quem empatou ganha junto (Jonatan, 10/12/2026). Devolve
+   * até `n` POSIÇÕES, cada uma com todos os empatados daquela posição — não
+   * mais os três primeiros nomes da lista.
+   *
+   * Única ressalva, que vem da decisão do dia anterior sobre a Fabiana: quem
+   * saiu da empresa não divide o prêmio com quem ficou. Se no empate há pelo
+   * menos uma pessoa da casa, o prêmio é de quem está na casa. Sozinho na
+   * posição, quem saiu continua aparecendo — só não disputa empate. */
+  const MUITOS = 2;                       // acima disso, o empate vira nota
+  const igual = (a, b, campo) => Math.abs(a[campo] - b[campo]) < (campo === "valor" ? 0.005 : 1e-9);
+  const saiuNoEmpate = [];                // para a página de apuração
+  const posicoes = (lista, campo, n = 3, onde = "") => {
+    const out = [];
+    for (let i = 0; i < lista.length && out.length < n;) {
+      let j = i;
+      while (j + 1 < lista.length && igual(lista[i], lista[j + 1], campo)) j++;
+      let g = lista.slice(i, j + 1);
+      if (g.length > 1 && g.some(x => x.ativo !== false)) {
+        const fora = g.filter(x => x.ativo === false);
+        if (fora.length && onde) saiuNoEmpate.push(`${onde}: ${fora.map(x => curto(x.nome)).join(", ")}`);
+        g = g.filter(x => x.ativo !== false);
+      }
+      out.push(g);
+      i = j + 1;
+    }
+    return out;
+  };
+  const consumidos = gs => gs.reduce((t, g) => t + g.length, 0);
 
   // ─────────── as 8 categorias
   const GERENTE = {           // quem respondeu pela unidade no ano comercial
@@ -176,11 +277,12 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
     .filter(r => !SEM_COTA.includes(r.unidade) && r.valor >= (r.tipo === "venda" ? COTA_VENDA : COTA_LOCACAO))
     .map(r => {
       const f = x => x.ym === r.ym && x.unidade === r.unidade;
-      const opt = { filtro: f, mesma: true, soCadastro: true };
+      const opt = { filtro: f, mesma: true, soCadastro: true };   // unidade DA ÉPOCA
+      const onde = `${rotuloMes(r.ym)} ${r.unidade}`;
       return {
         ...r,
-        podio: porValor(somar(r.tipo, "fechamento", opt)).slice(0, 3),
-        captador: porQtd(somar(r.tipo, "levantamento", opt)).slice(0, 1)[0] || null,
+        podio: posicoes(porValor(somar(r.tipo, "fechamento", opt)), "valor", 3, onde),
+        captador: posicoes(porQtd(somar(r.tipo, "levantamento", opt)), "neg", 1, onde + " (captador)")[0] || null,
       };
     });
 
@@ -203,19 +305,21 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
 
   /** Pódio de 3 em cartões, com o 4º e o 5º numa linha discreta embaixo. */
   const podio = (c) => {
-    const tres = c.linhas.slice(0, 3);
-    const resto = c.linhas.slice(3, 5);
+    const tres = posicoes(c.linhas, c.campo, 3, `categoria ${c.n}`);
+    const resto = c.linhas.slice(consumidos(tres), consumidos(tres) + 2);
     const valorDe = x => c.campo === "valor" ? brl(x.valor) : `${numM(x.neg)} ${c.titulo.includes("LOCAÇÃO") ? "imóveis" : "imóveis"}`;
     const apoio = x => c.campo === "valor"
       ? `${numM(x.neg)} negócio${x.neg === 1 ? "" : "s"}${x.unidade ? " · " + x.unidade : ""}`
       : `${brl0(x.valor)}${x.unidade ? " · " + x.unidade : ""}`;
-    return `<div class="podio">` + tres.map((x, i) => `
+    return `<div class="podio">` + tres.map((g, i) => {
+      const x = g[0];
+      return `
       <div class="lugar l${i + 1}">
         <span class="pos">${medalha[i]}</span>
-        <strong class="quem">${esc(x.nome)}${x.gerente ? ` <span class="tag">gerente</span>` : ""}${x.semCadastro ? ` <span class="tag">digitado</span>` : ""}</strong>
+        <strong class="quem">${g.map(y => esc(y.nome)).join(" <span class=\"tag\">e</span> ")}${g.length === 1 && x.gerente ? ` <span class="tag">gerente</span>` : ""}${g.length === 1 && x.semCadastro ? ` <span class="tag">digitado</span>` : ""}</strong>
         <span class="marca-valor">${valorDe(x)}</span>
-        <span class="apoio">${esc(apoio(x))}</span>
-      </div>`).join("") + `</div>` +
+        <span class="apoio">${g.length > 1 ? "empate · " : ""}${esc(apoio(x))}</span>
+      </div>`; }).join("") + `</div>` +
       (resto.length ? `<p class="logo-atras">Logo atrás: ${resto.map((x, i) =>
         `<b>${i + 4}º</b> ${esc(x.nome)} (${c.campo === "valor" ? brl0(x.valor) : numM(x.neg)})`).join(" · ")}</p>` : "");
   };
@@ -302,32 +406,61 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
   const cartoesVezes = tipo => `<div class="cartoes">` + vezes(tipo).map(([u, n]) =>
     `<div class="cartao mini"><span class="rot">${esc(u)}</span><strong>${n}</strong><span class="obs">${n === 1 ? "mês" : "meses"}</span></div>`).join("") + `</div>`;
 
-  const tabelaBateu = (linhas, tipo) => tabela(
-    [["Mês", ""], ["Unidade"], [tipo === "venda" ? "VGV do mês" : "Valor do mês", "r"], ["Nº", "r"],
-     ["1º lugar"], ["2º lugar"], ["3º lugar"], ["Captador"]],
-    linhas.map(b => [
-      `<b>${rotuloMes(b.ym)}</b>`, esc(b.unidade),
-      `<span class="nq">${brl(b.valor)}</span>`, num(b.neg),
-      ...[0, 1, 2].map(i => b.podio[i] ? `${esc(curto(b.podio[i].nome))} <span class="peq">${brl0(b.podio[i].valor)}</span>` : "—"),
-      b.captador ? `${esc(curto(b.captador.nome))} <span class="peq">${numM(b.captador.neg)}</span>` : "—",
-    ]));
+  const tabelaBateu = (linhas, tipo) => {
+    const notas = [];
+    /* Uma posição pode ter mais de um dono. Dois cabem na célula — é o que o
+     * CPD escreve à mão. De três em diante não cabe e, em geral, é só o chão
+     * da tabela (sete captadores com um imóvel cada, no Urbanova de abril):
+     * a célula diz quantos são e os nomes saem na nota embaixo. */
+    const cel = (b, g, campo) => {
+      if (!g || !g.length) return "—";
+      const v = `<span class="peq">${campo === "valor" ? brl0(g[0].valor) : numM(g[0].neg)}</span>`;
+      if (g.length > MUITOS) {
+        notas.push(`${rotuloMes(b.ym)} · ${b.unidade}: ${g.length} empatados com ${numM(g[0].neg)} cada — ${g.map(x => curto(x.nome)).join(", ")}`);
+        return `<i>${g.length} empatados</i> ${v}`;
+      }
+      return `${g.map(x => esc(curto(x.nome))).join(" <b>e</b> ")} ${v}`;
+    };
+    const t = tabela(
+      [["Mês", ""], ["Unidade"], [tipo === "venda" ? "VGV do mês" : "Valor do mês", "r"], ["Nº", "r"],
+       ["1º lugar"], ["2º lugar"], ["3º lugar"], ["Captador"]],
+      linhas.map(b => [
+        `<b>${rotuloMes(b.ym)}</b>`, esc(b.unidade),
+        `<span class="nq">${brl(b.valor)}</span>`, num(b.neg),
+        ...[0, 1, 2].map(i => cel(b, b.podio[i], "valor")),
+        cel(b, b.captador, "neg"),
+      ]));
+    return t + (notas.length ? `<p class="nota"><b>Empates grandes:</b> ${notas.map(esc).join(" · ")}</p>` : "");
+  };
 
   const bV = bateu.filter(b => b.tipo === "venda"), bL = bateu.filter(b => b.tipo === "locacao");
-  const meio = Math.ceil(bV.length / 2);
-  slides.push(slide("Meses em que a unidade bateu a cota — VENDAS",
-    `Cota de ${brl0(COTA_VENDA)} no mês · ${bV.length} vezes no ano · com o pódio daquele mês`,
-    cartoesVezes("venda") + tabelaBateu(bV.slice(0, meio), "venda"), 7));
-  slides.push(slide("Meses em que a unidade bateu a cota — VENDAS",
-    `Continuação · ${bV.length - meio} de ${bV.length}`,
-    tabelaBateu(bV.slice(meio), "venda"), 8));
+  /* Com empate na célula a linha fica mais alta, então a de vendas passou a
+   * precisar de três páginas: 21 meses de cota não cabem em duas. */
+  const POR_PAGINA = 7;
+  const paginas = [];
+  for (let i = 0; i < bV.length; i += POR_PAGINA) paginas.push(bV.slice(i, i + POR_PAGINA));
+  let pg = 7;
+  paginas.forEach((bloco, i) => {
+    slides.push(slide("Meses em que a unidade bateu a cota — VENDAS",
+      i === 0
+        ? `Cota de ${brl0(COTA_VENDA)} no mês · ${bV.length} vezes no ano · com o pódio daquele mês`
+        : `Continuação ${i + 1} de ${paginas.length} · ${bloco.length} meses`,
+      (i === 0 ? cartoesVezes("venda") : "") + tabelaBateu(bloco, "venda"), pg++));
+  });
   slides.push(slide("Meses em que a unidade bateu a cota — LOCAÇÃO",
     `Cota de ${brl0(COTA_LOCACAO)} no mês · ${bL.length} vezes no ano · com o pódio daquele mês`,
-    cartoesVezes("locacao") + tabelaBateu(bL, "locacao"), 9));
+    cartoesVezes("locacao") + tabelaBateu(bL, "locacao"), pg++));
+  const PG_APURACAO = pg;
 
   // ── como foi apurado
   // O que mudaria se o corte "só negócio da própria unidade" valesse também aqui.
   const soUnidade8 = porQtd(somar("venda", "levantamento", { mesma: true })).slice(0, 3)
     .map((x, i) => `${i + 1}º ${x.nome} (${numM(x.neg)})`).join(" · ");
+  const TROCARAM = Object.entries(MUDOU_DE_UNIDADE).map(([id, h]) => {
+    const nome = curto(nomeCorretor.get(Number(id)) || `#${id}`);
+    const dep = lotacao(Number(id), depCorretor.get(Number(id)));
+    return `${nome} (${h[0].unidade} até ${rotuloMes(h[0].ate)}, hoje ${dep ? dep.unidade : "?"})`;
+  }).join(" · ");
   const semGer = c => {
     const l = c.linhas.filter(x => !x.gerente).slice(0, 3);
     return l.map((x, i) => `${i + 1}º ${x.nome}`).join(" · ");
@@ -338,12 +471,13 @@ const DENTRO = `p.competencia >= $1 AND p.competencia < $2 AND NOT coalesce(n.ca
       <p><b>Negócio a dois vale meio para cada.</b> A divisão é pelo número de nomes na linha, não pelo percentual do rateio — a mesma regra do pódio do CPD e do /ranking.</p>
       <p><b>Diretoria fora.</b> Sr. Maciel, Daniella, Secretaria Comercial e Jonatan não concorrem, nem quem não tem departamento de unidade (CPD, Contratos).</p>
       <p><b>Gerente concorre como corretor?</b> Hoje sim — ele aparece no pódio de corretor e de captador marcado com <span class="tag">gerente</span>, porque ele fecha e capta de verdade. Se a diretoria decidir que não, o pódio de <b>corretor de venda</b> fica ${esc(semGer(categorias[4]))}; o de <b>corretor de locação</b>, ${esc(semGer(categorias[5]))}; o de <b>captador de locação</b>, ${esc(semGer(categorias[6]))}.</p>
-      <p><b>Categorias 5 a 8 contam a casa inteira.</b> O corte "só vale negócio da sua unidade", que existe no pódio mensal, não se aplica num prêmio da casa — ele apagaria negócio de verdade lançado no fechamento de outra unidade. Se fosse aplicado, o <b>captador de venda</b> mudaria de dono: ${esc(soUnidade8)}.</p>
-      <p><b>Pódio mês a mês.</b> Esse sim é por unidade, e segue o CPD à risca: só corretor lotado na unidade, só quem tem cadastro, três maiores por valor e o captador pelo <b>número</b> de negócios.</p>
+      <p><b>O pódio do mês é da unidade, pela lotação DA ÉPOCA.</b> Decisão de 10/12/2026, depois de a Tatiane conferir contra os fechamentos assinados. Quem trocou de unidade continua no pódio do mês em que produziu — era o que faltava no <b>Pedro Felix</b> (Urbanova, dezembro) e no <b>Thomaz Lemes</b> (Satélite, dezembro). Quem é de outra unidade e entrou só em parceria <b>não</b> disputa o pódio: a Suely é do Vista Verde e saiu da captação do Urbanova. Trocaram de unidade no ano, e por isso têm data no sistema: ${esc(TROCARAM)}. Nas categorias 5 a 8, que são da casa inteira, não há corte de unidade nenhum; se houvesse, o <b>captador de venda</b> mudaria de dono: ${esc(soUnidade8)}.</p>
+      <p><b>Empate: os dois ganham.</b> É como o CPD já escreve à mão ("KARINE E RICARDO — 3 CAPTAÇÕES CADA", Vista Verde, maio). Acima de dois empatados a posição deixa de ser pódio e sai como nota embaixo da tabela.${saiuNoEmpate.length ? ` Num empate, quem já saiu da empresa não divide o prêmio com quem ficou (sua decisão de 09/12 no caso Suely × Fabiana) — aconteceu em: ${esc(saiuNoEmpate.join("; "))}.` : ""}</p>
+      <p><b>Nome digitado continua fora</b> do pódio mensal, como manda o CPD. No ano inteiro isso não tirou ninguém de lugar nenhum: nenhum nome sem cadastro chegaria a pódio ou a captador do mês.</p>
       <p><b>Valor da venda.</b> Onde a unidade informou só a comissão, o valor do imóvel foi reconstruído por comissão ÷ 6% — regra do Sr. Maciel. Em venda fechada a 4% isso infla aquela linha.</p>
       <p><b>⚠ Satélite, novembro.</b> Quatro vendas daquele mês (ref 62969, três linhas, e ref 66677) foram fechadas a <b>4%</b> e o BI calculou o valor do imóvel a 6% — a pendência que está na sua mesa desde 02/12. Com o valor do papel, o <b>Eder Ribeiro</b> sobe para 2º lugar naquele mês, na frente do Anderson Olimpio. É o único mês de cota em que o pódio depende dessa decisão.</p>
       <p><b>Nomes.</b> Escritos como estão no Kurole, só com a caixa arrumada. Satélite aparece como Andrômeda e Esplanada como São João em planilhas antigas.</p>
-     </div>`, 10));
+     </div>`, PG_APURACAO));
 
   const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <title>Premiação ${ANO - 1}/${ANO} — Maciel</title>
