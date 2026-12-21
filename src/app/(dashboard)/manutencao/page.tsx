@@ -68,6 +68,35 @@ const paraInput = (v: string | null) => {
 const hojeISO = () => new Date().toISOString().slice(0, 10);
 
 /**
+ * Campo de dinheiro em TEXTO, não <input type="number"> (21/12/2026).
+ *
+ * O number do Chrome recusa o segundo separador: quem digita "1.200,00" fica
+ * com "1.20000" no campo, e R$ 1.200 é gravado como R$ 1,20 — foi o que
+ * aconteceu com o Emilton em três OS. Aqui o texto chega inteiro ao servidor,
+ * que o lê com `lerDinheiro` e entende tanto "1.200,00" quanto "1200.00".
+ *
+ * `inputMode="decimal"` mantém o teclado numérico no celular, que é onde o
+ * executor trabalha.
+ */
+function Moeda({ valor, onChange, placeholder }: {
+  valor: string; onChange: (v: string) => void; placeholder: string;
+}) {
+  return (
+    <input
+      type="text" inputMode="decimal" placeholder={placeholder}
+      value={valor} onChange={(e) => onChange(e.target.value)} className="input"
+    />
+  );
+}
+
+/** Valor do banco ("1200.00") como se digita: "1.200,00". */
+const paraMoeda = (v: string | number | null) => {
+  if (v == null || v === "") return "";
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v);
+};
+
+/**
  * Como a OS se chama na tela (01/12/2026, pedido da Erika): pelo NÚMERO DO
  * CONTRATO, que é por onde o administrativo conversa com o inquilino. A
  * referência do imóvel continua existindo — é ela que preenche o endereço
@@ -432,6 +461,7 @@ function Painel({
    */
   const [recarga, setRecarga] = useState(0);
   const [historicoFalhou, setHistoricoFalhou] = useState(false);
+  const [corrigindo, setCorrigindo] = useState(false);
 
   useEffect(() => {
     let vivo = true;
@@ -450,6 +480,10 @@ function Painel({
     })();
     return () => { vivo = false; };
   }, [os.id, recarga]);
+
+  /** Já há algum dinheiro lançado nesta OS? Só então faz sentido corrigir. */
+  const temValor = [os.orcamento_valor, os.valor_cobrado, os.custo_material, os.custo_mao_obra]
+    .some((v) => v != null && v !== "");
 
   const campo = (k: string, padrao = "") => form[k] ?? padrao;
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -547,7 +581,7 @@ function Painel({
 
           {os.status === "orcamento_agendado" && (
             <Acao titulo="Lançar o orçamento">
-              <input type="number" step="0.01" min="0" placeholder="Valor do orçamento" value={campo("orcamento_valor")} onChange={(e) => set("orcamento_valor", e.target.value)} className="input" />
+              <Moeda placeholder="Valor do orçamento (ex.: 1.200,00)" valor={campo("orcamento_valor")} onChange={(v) => set("orcamento_valor", v)} />
               <input type="number" min="0" placeholder="Prazo em dias" value={campo("orcamento_prazo_dias")} onChange={(e) => set("orcamento_prazo_dias", e.target.value)} className="input" />
               <textarea placeholder="O que precisa ser feito, material…" value={campo("orcamento_observacao")} onChange={(e) => set("orcamento_observacao", e.target.value)} className="input" rows={2} />
               <Botao onClick={() => agir("lancar_orcamento", { orcamento_valor: campo("orcamento_valor"), orcamento_prazo_dias: campo("orcamento_prazo_dias"), orcamento_observacao: campo("orcamento_observacao") })} salvando={salvando}>
@@ -588,9 +622,9 @@ function Painel({
               <Acao titulo="Registrar o serviço feito">
                 <textarea placeholder="O que foi feito" value={campo("resultado")} onChange={(e) => set("resultado", e.target.value)} className="input" rows={3} />
                 <input type="datetime-local" value={campo("executado_em", paraInput(new Date().toISOString()))} onChange={(e) => set("executado_em", e.target.value)} className="input" />
-                <input type="number" step="0.01" min="0" placeholder="Custo de material (R$)" value={campo("custo_material")} onChange={(e) => set("custo_material", e.target.value)} className="input" />
+                <Moeda placeholder="Custo de material (R$)" valor={campo("custo_material")} onChange={(v) => set("custo_material", v)} />
                 {opera && (
-                  <input type="number" step="0.01" min="0" placeholder="Custo de mão de obra (R$)" value={campo("custo_mao_obra")} onChange={(e) => set("custo_mao_obra", e.target.value)} className="input" />
+                  <Moeda placeholder="Custo de mão de obra (R$)" valor={campo("custo_mao_obra")} onChange={(v) => set("custo_mao_obra", v)} />
                 )}
                 <Botao onClick={() => agir("executar", {
                   resultado: campo("resultado"), executado_em: campo("executado_em", paraInput(new Date().toISOString())),
@@ -604,21 +638,72 @@ function Painel({
 
           {os.status === "executada" && opera && (
             <Acao titulo="Registrar o pagamento">
-              <input type="number" step="0.01" min="0" placeholder="Quanto foi pago (R$)" value={campo("valor_cobrado", os.valor_cobrado ?? os.orcamento_valor ?? "")} onChange={(e) => set("valor_cobrado", e.target.value)} className="input" />
+              <Moeda placeholder="Quanto foi pago (R$)" valor={campo("valor_cobrado", paraMoeda(os.valor_cobrado ?? os.orcamento_valor))} onChange={(v) => set("valor_cobrado", v)} />
               <select value={campo("pagador", os.pagador ?? "inquilino")} onChange={(e) => set("pagador", e.target.value)} className="input">
                 {PAGADORES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
               </select>
               <input type="date" value={campo("pago_em", hojeISO())} onChange={(e) => set("pago_em", e.target.value)} className="input" />
-              <input type="number" step="0.01" min="0" placeholder="Custo de mão de obra (R$)" value={campo("custo_mao_obra", os.custo_mao_obra ?? "")} onChange={(e) => set("custo_mao_obra", e.target.value)} className="input" />
+              <Moeda placeholder="Custo de mão de obra (R$)" valor={campo("custo_mao_obra", paraMoeda(os.custo_mao_obra))} onChange={(v) => set("custo_mao_obra", v)} />
               <Botao onClick={() => agir("receber", {
-                valor_cobrado: campo("valor_cobrado", os.valor_cobrado ?? os.orcamento_valor ?? ""),
+                valor_cobrado: campo("valor_cobrado", paraMoeda(os.valor_cobrado ?? os.orcamento_valor)),
                 pagador: campo("pagador", os.pagador ?? "inquilino"),
                 pago_em: campo("pago_em", hojeISO()),
-                custo_mao_obra: campo("custo_mao_obra", os.custo_mao_obra ?? ""),
+                custo_mao_obra: campo("custo_mao_obra", paraMoeda(os.custo_mao_obra)),
               })} salvando={salvando}>
                 Dar baixa
               </Botao>
             </Acao>
+          )}
+
+          {/*
+            Corrigir um valor já lançado (21/12/2026). Cada valor é digitado
+            no formulário da sua fase, e esse formulário some quando a OS
+            avança — um erro de digitação ficava preso na OS para sempre. O
+            executor corrige o que é dele; o resto é do administrativo.
+          */}
+          {temValor && os.status !== "cancelada" && (
+            corrigindo ? (
+              <Acao titulo="Corrigir valores">
+                <label className="text-xs text-zinc-500">Valor do orçamento</label>
+                <Moeda placeholder="1.200,00" valor={campo("c_orcamento_valor", paraMoeda(os.orcamento_valor))} onChange={(v) => set("c_orcamento_valor", v)} />
+                <label className="text-xs text-zinc-500">Custo de material</label>
+                <Moeda placeholder="0,00" valor={campo("c_custo_material", paraMoeda(os.custo_material))} onChange={(v) => set("c_custo_material", v)} />
+                {opera && (
+                  <>
+                    <label className="text-xs text-zinc-500">Custo de mão de obra</label>
+                    <Moeda placeholder="0,00" valor={campo("c_custo_mao_obra", paraMoeda(os.custo_mao_obra))} onChange={(v) => set("c_custo_mao_obra", v)} />
+                    <label className="text-xs text-zinc-500">Valor pago</label>
+                    <Moeda placeholder="0,00" valor={campo("c_valor_cobrado", paraMoeda(os.valor_cobrado))} onChange={(v) => set("c_valor_cobrado", v)} />
+                  </>
+                )}
+                <p className="text-xs text-zinc-500">A correção fica no histórico, com o valor de antes.</p>
+                <div className="flex gap-2">
+                  <Botao onClick={async () => {
+                    await agir("corrigir_valores", {
+                      orcamento_valor: campo("c_orcamento_valor", paraMoeda(os.orcamento_valor)),
+                      custo_material: campo("c_custo_material", paraMoeda(os.custo_material)),
+                      ...(opera ? {
+                        custo_mao_obra: campo("c_custo_mao_obra", paraMoeda(os.custo_mao_obra)),
+                        valor_cobrado: campo("c_valor_cobrado", paraMoeda(os.valor_cobrado)),
+                      } : {}),
+                    });
+                    setCorrigindo(false);
+                  }} salvando={salvando}>
+                    Salvar correção
+                  </Botao>
+                  <button onClick={() => setCorrigindo(false)} className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-50">
+                    Deixar como está
+                  </button>
+                </div>
+              </Acao>
+            ) : (
+              <button
+                onClick={() => setCorrigindo(true)}
+                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs text-zinc-600 hover:bg-zinc-50"
+              >
+                Corrigir valores
+              </button>
+            )
           )}
 
           {opera && (

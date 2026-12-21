@@ -4,6 +4,7 @@ import { getSession, type Session } from "@/lib/auth";
 import {
   podeOperarManutencao, ehExecutor, CATEGORIAS, PRIORIDADES, PAGADORES,
 } from "@/lib/manutencao";
+import { lerDinheiro } from "@/lib/format";
 
 /**
  * Uma ordem de serviço: detalhe, histórico e as transições do fluxo.
@@ -15,7 +16,8 @@ import {
 
 type Acao =
   | "editar" | "agendar_orcamento" | "lancar_orcamento" | "aprovar" | "reprovar"
-  | "agendar_execucao" | "executar" | "receber" | "cancelar" | "arquivar";
+  | "agendar_execucao" | "executar" | "receber" | "cancelar" | "arquivar"
+  | "corrigir_valores";
 
 /**
  * Quem pode disparar cada ação. O executor mexe só no que é de campo.
@@ -36,16 +38,37 @@ type Acao =
 const DO_EXECUTOR: Acao[] = [
   "agendar_orcamento", "lancar_orcamento", "aprovar", "reprovar",
   "agendar_execucao", "executar",
+  // Corrigir entrou em 21/12/2026: um valor errado ficava preso para sempre,
+  // porque o formulário que o lançou some assim que a OS muda de fase. Ele
+  // corrige só o orçamento e o material — o que ele mesmo lança.
+  "corrigir_valores",
 ];
 
 const texto = (v: unknown) => {
   const t = String(v ?? "").trim();
   return t === "" ? null : t;
 };
+/**
+ * Dinheiro vem da tela como TEXTO e quem interpreta é aqui — `lerDinheiro`
+ * entende "1.200,00", "1200.00" e "R$ 1.200".
+ *
+ * Era `Number(v)`, com a tela mandando <input type="number"> (21/12/2026).
+ * O Emilton digitava "1.200,00" e o Chrome, que recusa o segundo separador,
+ * guardava "1.20000" no campo: o milhar virava decimal e R$ 1.200 entrava
+ * como R$ 1,20. Três OS foram lançadas assim antes de alguém reparar.
+ */
 const dinheiro = (v: unknown) => {
   if (v === "" || v == null) return null;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  const n = lerDinheiro(v);
+  return n != null && Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/** Os campos de dinheiro que qualquer ação pode trazer no corpo. */
+const CAMPOS_DINHEIRO: Record<string, string> = {
+  orcamento_valor: "valor do orçamento",
+  valor_cobrado: "valor pago",
+  custo_material: "custo de material",
+  custo_mao_obra: "custo de mão de obra",
 };
 /** Aceita "2026-12-01T09:30" do <input type="datetime-local"> ou ISO. */
 const quando = (v: unknown) => {
@@ -107,6 +130,23 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       { error: "Você cuida da agenda, do orçamento e do serviço feito. Receber, cancelar e alterar a OS é com o administrativo." },
       { status: 403 }
     );
+  }
+
+  /*
+   * Valor que não dá para ler vira 400, nunca um campo em branco nem um
+   * número torto. Antes um texto impossível caía em `null` e a OS era
+   * gravada sem o valor, sem avisar ninguém.
+   */
+  for (const [campo, rotulo] of Object.entries(CAMPOS_DINHEIRO)) {
+    const bruto = (b as Record<string, unknown>)[campo];
+    if (bruto === "" || bruto == null) continue;
+    const n = lerDinheiro(bruto);
+    if (n == null || !Number.isFinite(n) || n < 0) {
+      return NextResponse.json(
+        { error: `Não entendi o ${rotulo}: "${String(bruto)}". Escreva como 1.200,00.` },
+        { status: 400 }
+      );
+    }
   }
 
   const de = String(os.status);
@@ -246,6 +286,57 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       `;
       para = "paga";
       nota = "Pago: R$ " + valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 }) + " pelo " + pagador + ".";
+      break;
+    }
+
+    /**
+     * Corrigir um valor já lançado, sem mexer na fase da OS (21/12/2026).
+     *
+     * O formulário que lança cada valor desaparece assim que a OS avança, e
+     * não havia outro caminho: o Emilton lançou R$ 1,20 no lugar de R$ 1.200
+     * e ficou sem como arrumar. Só mexe nos campos que vierem no corpo.
+     *
+     * O executor corrige o orçamento e o material; o valor pago e a mão de
+     * obra continuam do administrativo, como no resto da tela.
+     */
+    case "corrigir_valores": {
+      const DELE = ["orcamento_valor", "custo_material"];
+      const mudancas: string[] = [];
+      const novo: Record<string, number | null> = {};
+
+      for (const campo of Object.keys(CAMPOS_DINHEIRO)) {
+        if (!(campo in b)) continue;
+        if (!opera && !DELE.includes(campo)) {
+          return NextResponse.json(
+            { error: "O valor pago e a mão de obra são do administrativo." },
+            { status: 403 }
+          );
+        }
+        const valor = dinheiro((b as Record<string, unknown>)[campo]);
+        const antes = os[campo] == null ? null : Number(os[campo]);
+        if (valor === antes) continue;
+        novo[campo] = valor;
+        mudancas.push(
+          `${CAMPOS_DINHEIRO[campo]}: ${antes == null ? "em branco" : "R$ " + antes.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` +
+          ` → ${valor == null ? "em branco" : "R$ " + valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+        );
+      }
+
+      if (!mudancas.length) {
+        return NextResponse.json({ error: "Nenhum valor mudou." }, { status: 400 });
+      }
+
+      const mexe = (c: string) => c in novo;
+      await sql`
+        UPDATE manutencao_os SET
+          orcamento_valor = CASE WHEN ${mexe("orcamento_valor")}::boolean THEN ${novo.orcamento_valor ?? null}::numeric ELSE orcamento_valor END,
+          valor_cobrado   = CASE WHEN ${mexe("valor_cobrado")}::boolean   THEN ${novo.valor_cobrado ?? null}::numeric   ELSE valor_cobrado END,
+          custo_material  = CASE WHEN ${mexe("custo_material")}::boolean  THEN ${novo.custo_material ?? null}::numeric  ELSE custo_material END,
+          custo_mao_obra  = CASE WHEN ${mexe("custo_mao_obra")}::boolean  THEN ${novo.custo_mao_obra ?? null}::numeric  ELSE custo_mao_obra END,
+          atualizado_em = NOW(), atualizado_por = ${session.id}
+        WHERE id = ${id}
+      `;
+      nota = "Valor corrigido — " + mudancas.join("; ") + ".";
       break;
     }
 
