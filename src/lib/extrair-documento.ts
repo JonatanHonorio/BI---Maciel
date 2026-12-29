@@ -19,8 +19,49 @@
  *   certo.
  */
 
-const MODELO = "claude-haiku-5-5";
+export const MODELO = "claude-haiku-5-5";
 const URL_API = "https://api.anthropic.com/v1/messages";
+
+/**
+ * Tabela de preços do Haiku 5.5, em dólares por milhão de tokens, faixa de
+ * prompt até 100 mil (a única em que uma foto de documento cai). Lida em
+ * 29/12/2026 na página de preços da Anthropic.
+ *
+ * Fica aqui, no código, porque não existe jeito de perguntar: o relatório
+ * de custo da Anthropic exige chave de ADMINISTRADOR, que conta individual
+ * não pode criar, e endpoint de saldo não existe. Se o preço mudar, muda
+ * aqui — e o que já foi gravado continua com o custo da época, que é o
+ * certo.
+ */
+const PRECO_POR_MTOK = { entrada: 0.1, saida: 0.5, cacheLeitura: 0.01 };
+
+export interface Uso {
+  modelo: string;
+  tokens_entrada: number;
+  tokens_saida: number;
+  tokens_cache_leitura: number;
+  /** Centavos de dólar, com casas decimais: uma leitura custa menos de 1. */
+  custo_centavos: number;
+}
+
+function calcularUso(u: Record<string, unknown> | undefined): Uso | undefined {
+  if (!u) return undefined;
+  const entrada = Number(u.input_tokens) || 0;
+  const saida = Number(u.output_tokens) || 0;
+  const cache = Number(u.cache_read_input_tokens) || 0;
+  const dolares =
+    (entrada * PRECO_POR_MTOK.entrada +
+      saida * PRECO_POR_MTOK.saida +
+      cache * PRECO_POR_MTOK.cacheLeitura) /
+    1_000_000;
+  return {
+    modelo: MODELO,
+    tokens_entrada: entrada,
+    tokens_saida: saida,
+    tokens_cache_leitura: cache,
+    custo_centavos: dolares * 100,
+  };
+}
 
 /** Os mesmos campos do formulário — nada fora desta lista é aproveitado. */
 export interface CamposPessoa {
@@ -138,6 +179,8 @@ export interface Leitura {
   campos: CamposPessoa;
   /** Falhou por motivo que não é culpa do corretor — a tela não grita. */
   erro?: string;
+  /** O que esta chamada gastou. Ausente quando nem chegou a chamar. */
+  uso?: Uso;
 }
 
 /**
@@ -199,10 +242,14 @@ export async function extrairDocumento(
 
     const j = (await r.json()) as {
       content?: { type: string; name?: string; input?: Record<string, unknown> }[];
+      usage?: Record<string, unknown>;
     };
-    const uso = j.content?.find((c) => c.type === "tool_use" && c.name === FERRAMENTA.name);
-    if (!uso?.input) return { campos: {} };
-    return { campos: limpar(uso.input) };
+    const uso = calcularUso(j.usage);
+    const usoFerramenta = j.content?.find((c) => c.type === "tool_use" && c.name === FERRAMENTA.name);
+    // Chamada que não devolveu campo nenhum também foi cobrada: o uso vai
+    // junto de qualquer jeito, senão a conta fica menor do que a real.
+    if (!usoFerramenta?.input) return { campos: {}, uso };
+    return { campos: limpar(usoFerramenta.input), uso };
   } catch (e) {
     console.error("extrair-documento: falhou", e);
     return { campos: {}, erro: "leitura indisponível" };

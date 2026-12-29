@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { put, del } from "@vercel/blob";
 import { getDb } from "@/lib/db";
 import { corretoresParaRateio } from "@/lib/fechamento";
-import { extrairDocumento, type CamposPessoa } from "@/lib/extrair-documento";
+import { extrairDocumento, type CamposPessoa, type Uso } from "@/lib/extrair-documento";
 
 /** Dias que um documento sem card sobrevive antes da faxina. */
 const DIAS_DE_RASCUNHO = 3;
@@ -165,10 +165,12 @@ export async function POST(req: NextRequest) {
    */
   let campos: CamposPessoa = {};
   let avisoLeitura: string | undefined;
+  let uso: Uso | undefined;
   if (lerVale(form.get("rotulo"))) {
     const leitura = await extrairDocumento(await arquivo.arrayBuffer(), arquivo.type, texto(form.get("rotulo"), 40));
     campos = leitura.campos;
     avisoLeitura = leitura.erro;
+    uso = leitura.uso;
   }
 
   faxinaDeRascunhos(sql).catch((e) => console.error("documento: faxina falhou", e));
@@ -182,6 +184,23 @@ export async function POST(req: NextRequest) {
       ${enviado.pathname}, ${arquivo.type.slice(0, 80)}, ${arquivo.size}, ${corretor.id}
     ) RETURNING id, nome_arquivo, rotulo
   `) as { id: number; nome_arquivo: string; rotulo: string | null }[];
+
+  /*
+   * O que a leitura gastou vai para `uso_ia`, que é de onde sai o aviso
+   * diário do crédito. Nunca derruba o envio: o documento já está salvo e
+   * o corretor não tem nada a ver com a contabilidade.
+   */
+  if (uso) {
+    sql`
+      INSERT INTO uso_ia (
+        origem, modelo, tokens_entrada, tokens_saida, tokens_cache_leitura,
+        custo_centavos, referencia
+      ) VALUES (
+        'documento-contrato', ${uso.modelo}, ${uso.tokens_entrada}, ${uso.tokens_saida},
+        ${uso.tokens_cache_leitura}, ${uso.custo_centavos}, ${linha.id}
+      )
+    `.catch((e) => console.error("documento: falha ao registrar uso da IA", e));
+  }
 
   return NextResponse.json({ ok: true, ...linha, campos, aviso: avisoLeitura });
 }

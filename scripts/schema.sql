@@ -514,3 +514,28 @@ CREATE TABLE IF NOT EXISTS contrato_documentos (
 );
 CREATE INDEX IF NOT EXISTS idx_contrdoc_contrato ON contrato_documentos(contrato_id);
 CREATE INDEX IF NOT EXISTS idx_contrdoc_envio ON contrato_documentos(envio_id);
+
+-- ---------------------------------------------------------------------------
+-- Consumo da Claude API, usado para ler os documentos do contrato
+-- (29/12/2026, pedido do Jonatan: saber o que saiu do crédito pré-pago).
+--
+-- Por que contar aqui em vez de perguntar à Anthropic: o relatório de custo
+-- deles exige chave de ADMINISTRADOR, que conta individual não pode criar
+-- (testado, devolve 401), e não existe endpoint nenhum de saldo. Então a
+-- conta é nossa: guardamos os tokens que cada chamada gastou e aplicamos a
+-- tabela de preços.
+--
+-- `custo_centavos` é NUMERIC porque uma leitura custa fração de centavo —
+-- em inteiro, toda chamada arredondaria para zero.
+CREATE TABLE IF NOT EXISTS uso_ia (
+  id SERIAL PRIMARY KEY,
+  em TIMESTAMP DEFAULT NOW(),
+  origem VARCHAR(30) NOT NULL,        -- 'documento-contrato'
+  modelo VARCHAR(40) NOT NULL,
+  tokens_entrada INTEGER DEFAULT 0,
+  tokens_saida INTEGER DEFAULT 0,
+  tokens_cache_leitura INTEGER DEFAULT 0,
+  custo_centavos NUMERIC(12,6) DEFAULT 0,
+  referencia INTEGER                  -- id do documento, quando houver
+);
+CREATE INDEX IF NOT EXISTS idx_usoia_em ON uso_ia(em);

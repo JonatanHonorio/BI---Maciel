@@ -1,0 +1,6 @@
+{
+  "_nota": "Ponto de referência do crédito pré-pago da Claude API. A Anthropic não expõe saldo por API (nem com chave de admin), então o saldo mostrado no aviso diário é CONTA NOSSA: este valor menos o que a tabela uso_ia somou desde a data abaixo. Depois de cada recarga, atualize os dois campos com o saldo que o Console mostra e a data em que você olhou.",
+  "saldo_usd": 5.0,
+  "conferido_em": "2026-12-29",
+  "onde_conferir": "https://platform.claude.com/spending/billing"
+}
