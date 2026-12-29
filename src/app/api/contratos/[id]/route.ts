@@ -53,11 +53,33 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ) f WHERE f.id = ${id}
   `) as { posicao: number; total: number }[];
 
+  /*
+   * Documentos que o corretor mandou em /venda ou /locacao. Mesma régua do
+   * bloco bancário: só o setor de contratos, a adm e a diretoria. Gerente de
+   * unidade vê que existem, mas não abre — é RG e certidão de cliente.
+   *
+   * Aqui só anda a FICHA do arquivo; o arquivo em si sai por
+   * `/api/contratos/documento/[id]`, que confere a sessão de novo.
+   */
+  const verDocumentos = podeEditarContrato(session);
+  const documentos = verDocumentos
+    ? await sql`
+        SELECT id, lado, pessoa, rotulo, nome_arquivo, mime, tamanho, criado_em
+        FROM contrato_documentos WHERE contrato_id = ${id} ORDER BY id
+      `
+    : [];
+  const [{ n: documentosTotal }] = (await sql`
+    SELECT count(*)::int AS n FROM contrato_documentos WHERE contrato_id = ${id}
+  `) as { n: number }[];
+
   return NextResponse.json({
     contrato: {
       ...limparContrato(contrato, podeVerBanco(session)),
       fila_posicao: naFila?.posicao ?? null,
       fila_total: naFila?.total ?? null,
+      documentos,
+      documentos_total: documentosTotal,
+      documentos_ocultos: !verDocumentos && documentosTotal > 0,
     },
     eventos,
   });

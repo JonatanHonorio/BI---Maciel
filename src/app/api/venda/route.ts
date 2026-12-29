@@ -4,11 +4,17 @@ import { montarEndereco, parte, type ImovelEndereco } from "@/lib/imovel-enderec
 import { unidadeDoCorretor, nomeCorrigido } from "@/lib/unidade";
 import { corretoresParaRateio } from "@/lib/fechamento";
 import { enviarEmailVendaRecebida } from "@/lib/mailer";
+import { GARANTIAS_LOCACAO } from "@/lib/contratos";
 
 /**
- * Formulário de solicitação de contrato de VENDA, em /venda — o link que o
- * corretor abre no celular depois de vender (02/12/2026, combinado com a Ana
- * Mendes). Substitui o Google Forms que o time usava.
+ * Formulário de solicitação de contrato que o corretor abre no celular depois
+ * de fechar: VENDA em /venda (02/12/2026, combinado com a Ana Mendes) e
+ * LOCAÇÃO em /locacao (29/12/2026, pedido do Jonatan). Substitui o Google
+ * Forms que o time usava.
+ *
+ * Uma rota só para as duas, com `tipo` no corpo — o card de contrato já
+ * nasceu sabendo ser venda ou locação, e duas rotas públicas seriam duas
+ * superfícies para manter e revisar em vez de uma.
  *
  * ⚠️ ESTA ROTA É PÚBLICA. Corretor não tem login no BI — só gerente, adm e
  * diretoria têm. Então aqui não existe sessão, e isso dita o desenho inteiro:
@@ -140,12 +146,33 @@ export async function POST(req: NextRequest) {
   const ref = texto(b.ref, 30).replace(/\D/g, "");
   if (!ref) return NextResponse.json({ error: "Informe a referência do imóvel." }, { status: 400 });
 
+  /* Qualquer coisa que não seja locação é venda: o corpo vem de fora. */
+  const tipo = texto(b.tipo) === "locacao" ? "locacao" : "venda";
+  const loc = tipo === "locacao";
+
+  /*
+   * Os documentos subiram ANTES do card, presos ao `envio_id` que a tela
+   * sorteou. Guardo aqui para adotá-los assim que o card tiver id.
+   */
+  const envioId = texto(b.envio_id, 40);
+  const envioOk = /^[a-f0-9-]{16,40}$/i.test(envioId);
+
   const vendedores = Array.isArray(b.vendedor)
     ? b.vendedor.map(limparPessoa).filter((p): p is Pessoa => p !== null) : [];
   const compradores = Array.isArray(b.comprador)
     ? b.comprador.map(limparPessoa).filter((p): p is Pessoa => p !== null) : [];
-  if (!vendedores.length) return NextResponse.json({ error: "Informe ao menos um vendedor." }, { status: 400 });
-  if (!compradores.length) return NextResponse.json({ error: "Informe ao menos um comprador." }, { status: 400 });
+  if (!vendedores.length) {
+    return NextResponse.json(
+      { error: loc ? "Informe ao menos um locador." : "Informe ao menos um vendedor." },
+      { status: 400 }
+    );
+  }
+  if (!compradores.length) {
+    return NextResponse.json(
+      { error: loc ? "Informe ao menos um locatário." : "Informe ao menos um comprador." },
+      { status: 400 }
+    );
+  }
 
   const sql = getDb();
 
@@ -183,50 +210,88 @@ export async function POST(req: NextRequest) {
    */
   const [repetido] = (await sql`
     SELECT id, senha FROM contratos
-    WHERE ref = ${ref} AND corretor_id = ${corretor.id} AND tipo = 'venda'
+    WHERE ref = ${ref} AND corretor_id = ${corretor.id} AND tipo = ${tipo}
       AND criado_em > NOW() - INTERVAL '3 minutes'
     ORDER BY id DESC LIMIT 1
   `) as { id: number; senha: number | null }[];
-  if (repetido) return NextResponse.json({ ok: true, id: repetido.id, repetido: true });
+  if (repetido) {
+    // Duplo-clique: adota os documentos no card que já existe, senão eles
+    // ficariam órfãos e a Ana receberia um card sem os papéis.
+    if (envioOk) await adotarDocumentos(sql, repetido.id, envioId);
+    return NextResponse.json({ ok: true, id: repetido.id, repetido: true });
+  }
 
   const imovelId = Number(b.imovel_id) || null;
+  /* Garantia só existe em locação, e só vale a da lista do card da adm. */
+  const garantiaBruta = texto(b.garantia, 40);
+  const garantia =
+    loc && (GARANTIAS_LOCACAO as readonly string[]).includes(garantiaBruta) ? garantiaBruta : null;
+  const garantiaDetalhe = loc ? texto(b.garantia_detalhe, 2000) || null : null;
+
   const [novo] = (await sql`
     INSERT INTO contratos (
       ref, imovel_id, tipo, unidade, corretor_id, corretor_nome, fase,
       vendedor, comprador, imovel_endereco, imovel_dados, banco,
-      pagamento, observacao
+      pagamento, observacao, garantia, garantia_detalhe
     ) VALUES (
-      ${ref}, ${imovelId}, 'venda', ${unidade}, ${corretor.id}, ${corretorNome}, 1,
+      ${ref}, ${imovelId}, ${tipo}, ${unidade}, ${corretor.id}, ${corretorNome}, 1,
       ${JSON.stringify(vendedores)}::jsonb, ${JSON.stringify(compradores)}::jsonb,
       ${texto(b.imovel_endereco, 500) || null},
       ${JSON.stringify(b.imovel_dados ?? {})}::jsonb, '{}'::jsonb,
       ${texto(b.pagamento, 2000) || null},
-      ${montarObservacao(b) || null}
+      ${montarObservacao(b, loc) || null}, ${garantia}, ${garantiaDetalhe}
     ) RETURNING id, senha
   `) as { id: number; senha: number | null }[];
 
+  if (envioOk) await adotarDocumentos(sql, novo.id, envioId);
+
   await sql`
     INSERT INTO contrato_eventos (contrato_id, de, para, comentario, criado_por_nome)
-    VALUES (${novo.id}, NULL, 1, 'Card aberto pelo corretor em /venda', ${corretorNome})
+    VALUES (${novo.id}, NULL, 1, ${`Card aberto pelo corretor em /${loc ? "locacao" : "venda"}`}, ${corretorNome})
   `;
 
   // O e-mail não pode derrubar o envio: o card já está gravado, e o corretor
   // não tem como saber se o SMTP falhou. Erro vai para o log.
-  avisar(novo, { ref, unidade, corretorNome, corretorEmail: corretor.email, vendedores, compradores, b })
-    .catch((e) => console.error("venda: falha ao avisar", e));
+  avisar(novo, {
+    tipo, ref, unidade, corretorNome, corretorEmail: corretor.email,
+    vendedores, compradores, b,
+  }).catch((e) => console.error(`${tipo}: falha ao avisar`, e));
 
   return NextResponse.json({ ok: true, id: novo.id, senha: novo.senha });
 }
 
+/**
+ * Liga ao card os documentos que o corretor subiu antes de enviar. Só pega
+ * os que ainda estão soltos: documento já adotado por outro card não muda
+ * de dono.
+ */
+async function adotarDocumentos(sql: ReturnType<typeof getDb>, contratoId: number, envioId: string) {
+  try {
+    await sql`
+      UPDATE contrato_documentos
+      SET contrato_id = ${contratoId}
+      WHERE envio_id = ${envioId} AND contrato_id IS NULL
+    `;
+  } catch (e) {
+    // O card já está gravado; perder o vínculo é ruim, derrubar o envio do
+    // corretor é pior. Fica no log para a faxina reencontrar pelo envio_id.
+    console.error(`documentos: falha ao adotar envio ${envioId} no card ${contratoId}`, e);
+  }
+}
+
 /** Junta num texto só o que o card não tem campo próprio para guardar. */
-function montarObservacao(b: Record<string, unknown>): string {
+function montarObservacao(b: Record<string, unknown>, loc: boolean): string {
   const linhas: string[] = [];
   const por = (rotulo: string, chave: string, max = 500) => {
     const v = texto(b[chave], max);
     if (v) linhas.push(`${rotulo}: ${v}`);
   };
   por("Item da minuta", "item_minuta", 200);
-  por("Valor da venda", "valor_venda", 60);
+  por(loc ? "Valor do aluguel" : "Valor da venda", "valor_venda", 60);
+  if (loc) {
+    por("Prazo do contrato", "prazo", 60);
+    por("Início previsto", "inicio", 60);
+  }
   por("Origem do cliente", "origem", 120);
   por("Comissão / rateio", "comissao", 500);
   por("Observações do corretor", "observacao", 2000);
@@ -234,23 +299,31 @@ function montarObservacao(b: Record<string, unknown>): string {
 }
 
 interface DadosAviso {
+  tipo: "venda" | "locacao";
   ref: string; unidade: string; corretorNome: string; corretorEmail: string | null;
   vendedores: Pessoa[]; compradores: Pessoa[]; b: Record<string, unknown>;
 }
 
 /**
- * Avisa o corretor, o gerente de vendas da unidade dele e a direção de
- * vendas. Mesmo trio que o Jonatan pediu no formulário do Google.
+ * Avisa o corretor, o gerente da unidade dele NA VERTICAL do negócio e a
+ * direção daquela vertical. Mesmo trio que o Jonatan pediu no formulário do
+ * Google.
  *
  * O gerente sai de `usuarios_bi` pela unidade+vertical, igual ao aviso de
  * mudança de fase; sem gerente próprio (Diretoria, Lançamento) cai em quem
- * dirige vendas, que hoje é a Daniela — ela tem `unidade` nula de propósito.
+ * dirige a vertical, que em vendas é a Daniela — ela tem `unidade` nula de
+ * propósito, e é por isso que recebe TODA venda assim que o corretor manda.
+ *
+ * O filtro por `tipo` é o que sustenta o pedido do Jonatan de 29/12/2026: a
+ * direção de vendas não recebe locação. Hoje não existe gerente de locação
+ * com unidade nula; no dia em que a direção de locação quiser receber tudo,
+ * basta cadastrar um assim.
  */
 async function avisar(novo: { id: number; senha: number | null }, d: DadosAviso) {
   const sql = getDb();
   const gerentes = (await sql`
     SELECT email, nome FROM usuarios_bi
-    WHERE ativo = true AND role = 'gerente' AND tipo = 'venda'
+    WHERE ativo = true AND role = 'gerente' AND tipo = ${d.tipo}
       AND (unidade = ${d.unidade} OR unidade IS NULL)
   `) as { email: string; nome: string }[];
 
@@ -260,12 +333,13 @@ async function avisar(novo: { id: number; senha: number | null }, d: DadosAviso)
     destinos.set(d.corretorEmail.toLowerCase(), d.corretorNome);
   }
   if (!destinos.size) {
-    console.warn(`venda ${novo.id}: ninguém para avisar em ${d.unidade}`);
+    console.warn(`${d.tipo} ${novo.id}: ninguém para avisar em ${d.unidade}`);
     return;
   }
 
   for (const [email, nome] of destinos) {
     await enviarEmailVendaRecebida(email, nome, {
+      tipo: d.tipo,
       id: novo.id,
       senha: novo.senha,
       ref: d.ref,
@@ -274,6 +348,7 @@ async function avisar(novo: { id: number; senha: number | null }, d: DadosAviso)
       endereco: texto(d.b.imovel_endereco, 500),
       valor: texto(d.b.valor_venda, 60),
       pagamento: texto(d.b.pagamento, 2000),
+      garantia: d.tipo === "locacao" ? texto(d.b.garantia, 40) : "",
       vendedores: d.vendedores.map((p) => p.nome ?? "").filter(Boolean),
       compradores: d.compradores.map((p) => p.nome ?? "").filter(Boolean),
     });

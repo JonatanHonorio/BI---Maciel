@@ -86,6 +86,7 @@ export async function enviarEmailContrato(destino: string, nome: string, a: Avis
 }
 
 export interface AvisoVenda {
+  tipo: "venda" | "locacao";
   id: number;
   senha: number | null;
   ref: string;
@@ -96,17 +97,22 @@ export interface AvisoVenda {
   pagamento: string;
   vendedores: string[];
   compradores: string[];
+  /** Só locação; vazio em venda. */
+  garantia: string;
 }
 
 /**
- * Aviso de venda enviada pelo corretor em /venda (02/12/2026).
+ * Aviso de negócio enviado pelo corretor em /venda (02/12/2026) ou /locacao
+ * (29/12/2026).
  *
- * Vai para o corretor (comprovante de que entregou), para o gerente de
- * vendas da unidade e para a direção de vendas. O corpo repete o essencial
- * em vez de só mandar o link, porque o gerente lê no celular e quase sempre
- * só quer saber O QUE entrou — quem precisa do detalhe abre o BI.
+ * Vai para o corretor (comprovante de que entregou), para o gerente daquela
+ * vertical na unidade e para a direção da vertical. O corpo repete o
+ * essencial em vez de só mandar o link, porque o gerente lê no celular e
+ * quase sempre só quer saber O QUE entrou — quem precisa do detalhe abre o
+ * BI.
  */
 export async function enviarEmailVendaRecebida(destino: string, nome: string, a: AvisoVenda) {
+  const loc = a.tipo === "locacao";
   const senha = a.senha == null ? "—" : String(a.senha).padStart(3, "0");
   const linhas: [string, string][] = [
     ["Senha", senha],
@@ -114,12 +120,17 @@ export async function enviarEmailVendaRecebida(destino: string, nome: string, a:
     ["Unidade", a.unidade],
     ["Endereço", a.endereco || "—"],
     ["Corretor", a.corretor],
-    ["Valor da venda", a.valor || "—"],
-    ["Vendedor(es)", a.vendedores.join(", ") || "—"],
-    ["Comprador(es)", a.compradores.join(", ") || "—"],
-    ["Pagamento", a.pagamento || "—"],
+    [loc ? "Valor do aluguel" : "Valor da venda", a.valor || "—"],
+    [loc ? "Locador(es)" : "Vendedor(es)", a.vendedores.join(", ") || "—"],
+    [loc ? "Locatário(s)" : "Comprador(es)", a.compradores.join(", ") || "—"],
+    [loc ? "Encargos" : "Pagamento", a.pagamento || "—"],
   ];
-  const assunto = `Venda enviada para contratos — Ref ${a.ref} (${a.unidade})`;
+  // A garantia entra logo depois do valor, que é onde a adm procura.
+  if (loc) linhas.splice(6, 0, ["Garantia", a.garantia || "—"]);
+  const assunto = loc
+    ? `Locação enviada para contratos — Ref ${a.ref} (${a.unidade})`
+    : `Venda enviada para contratos — Ref ${a.ref} (${a.unidade})`;
+  const oQue = loc ? "Uma locação foi enviada" : "Uma venda foi enviada";
 
   await getTransporter().sendMail({
     from: `"BI Maciel" <${process.env.SMTP_USER}>`,
@@ -127,13 +138,13 @@ export async function enviarEmailVendaRecebida(destino: string, nome: string, a:
     subject: assunto,
     text:
       `Olá, ${nome}.\n\n` +
-      `Uma venda foi enviada para o setor de contratos pelo formulário do BI.\n\n` +
+      `${oQue} para o setor de contratos pelo formulário do BI.\n\n` +
       linhas.map(([k, v]) => `${k}: ${v}`).join("\n") +
       `\n\nO card já está no quadro de contratos, na fase "Recebimento dos docs".\n` +
       `https://bi.imobiliariamaciel.com.br/contratos\n`,
     html: `
       <p>Olá, ${nome}.</p>
-      <p>Uma venda foi enviada para o setor de contratos pelo formulário do BI.</p>
+      <p>${oQue} para o setor de contratos pelo formulário do BI.</p>
       <table style="border-collapse:collapse;font-size:14px">
         ${linhas
           .map(

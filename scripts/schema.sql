@@ -484,3 +484,33 @@ CREATE TABLE IF NOT EXISTS acessos_proprietario (
 );
 CREATE INDEX IF NOT EXISTS idx_acessoprop_data ON acessos_proprietario(data);
 CREATE INDEX IF NOT EXISTS idx_acessoprop_corretor_data ON acessos_proprietario(corretor_id, data);
+
+-- ---------------------------------------------------------------------------
+-- Documentos que o corretor manda junto da solicitação de contrato
+-- (/venda e /locacao), 29/12/2026 — pedido do Jonatan.
+--
+-- O ARQUIVO não mora aqui: vai para o Vercel Blob `maciel-documentos`, que é
+-- PRIVADO, e só sai de lá por `/api/contratos/documento/[id]`, que confere a
+-- sessão. Nesta tabela ficam só os ponteiros. Imagem em Postgres estouraria o
+-- Neon em semanas — o banco já está perto do teto.
+--
+-- O corretor manda os documentos ANTES de o card existir: por isso cada envio
+-- carrega um `envio_id` sorteado no celular dele, e o POST de /api/venda
+-- adota as linhas daquele envio quando cria o card. Linha com `contrato_id`
+-- nulo e mais de um dia é rascunho abandonado — some na faxina.
+CREATE TABLE IF NOT EXISTS contrato_documentos (
+  id SERIAL PRIMARY KEY,
+  contrato_id INTEGER REFERENCES contratos(id) ON DELETE CASCADE,
+  envio_id VARCHAR(40) NOT NULL,
+  lado VARCHAR(12),            -- vendedor | comprador | negocio
+  pessoa SMALLINT,             -- 1ª, 2ª pessoa da lista; nulo quando é do negócio
+  rotulo VARCHAR(40),          -- RG/CNH, CPF, Comprovante de endereço, Certidão…
+  nome_arquivo TEXT NOT NULL,
+  pathname TEXT NOT NULL,
+  mime VARCHAR(80),
+  tamanho INTEGER,
+  corretor_id INTEGER,
+  criado_em TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_contrdoc_contrato ON contrato_documentos(contrato_id);
+CREATE INDEX IF NOT EXISTS idx_contrdoc_envio ON contrato_documentos(envio_id);

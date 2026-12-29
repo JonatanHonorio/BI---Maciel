@@ -25,7 +25,32 @@ type Contrato = {
   /** Posição na fila do recebimento, sobre a fila INTEIRA — nulo fora da fase 1. */
   fila_posicao: number | null;
   fila_total: number | null;
+  /** Documentos mandados pelo corretor; só vêm para quem pode abri-los. */
+  documentos?: DocumentoCard[];
+  documentos_total?: number;
+  documentos_ocultos?: boolean;
 };
+
+type DocumentoCard = {
+  id: number;
+  lado: "vendedor" | "comprador" | "negocio" | null;
+  pessoa: number | null;
+  rotulo: string | null;
+  nome_arquivo: string;
+  mime: string | null;
+  tamanho: number | null;
+  criado_em: string;
+};
+
+/** "2º comprador", "locador", "do negócio" — de quem é aquele papel. */
+function rotuloDeQuem(d: DocumentoCard, tipo: "venda" | "locacao"): string {
+  if (d.lado === "negocio" || !d.lado) return "do negócio";
+  const papel =
+    d.lado === "vendedor"
+      ? tipo === "locacao" ? "locador" : "vendedor"
+      : tipo === "locacao" ? "locatário" : "comprador";
+  return d.pessoa && d.pessoa > 1 ? `${d.pessoa}º ${papel}` : papel;
+}
 type Evento = {
   id: number; de: number | null; para: number | null;
   comentario: string | null; criado_em: string; criado_por_nome: string;
@@ -647,6 +672,42 @@ export default function ContratosPage() {
                   titulo={aberto.tipo === "locacao" ? "Locatário(a)" : "Comprador"}
                   pessoas={aberto.comprador ?? []}
                 />
+
+                {(aberto.documentos?.length ?? 0) > 0 && (
+                  <BlocoLeitura titulo={`Documentos (${aberto.documentos!.length})`}>
+                    <ul className="space-y-1">
+                      {aberto.documentos!.map((d) => (
+                        <li key={d.id} className="text-sm">
+                          <a
+                            href={`/api/contratos/documento/${d.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-blue-700 hover:underline"
+                          >
+                            {d.rotulo || "Documento"}
+                          </a>
+                          <span className="text-xs text-gray-500">
+                            {" "}· {rotuloDeQuem(d, aberto.tipo)}
+                            {d.tamanho ? ` · ${Math.round(d.tamanho / 1024)} KB` : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs text-gray-400">
+                      Mandados pelo corretor junto da solicitação. Abrem em outra aba e
+                      não ficam salvos na máquina.
+                    </p>
+                  </BlocoLeitura>
+                )}
+
+                {aberto.documentos_ocultos && (
+                  <BlocoLeitura titulo="Documentos">
+                    <p className="text-xs text-gray-400">
+                      {aberto.documentos_total} documento(s) do cliente — visíveis apenas para o
+                      setor de contratos e a diretoria.
+                    </p>
+                  </BlocoLeitura>
+                )}
 
                 {aberto.banco_oculto ? (
                   <BlocoLeitura titulo="Conta bancária">
