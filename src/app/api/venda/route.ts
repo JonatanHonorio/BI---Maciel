@@ -5,6 +5,7 @@ import { unidadeDoCorretor, nomeCorrigido } from "@/lib/unidade";
 import { corretoresParaRateio } from "@/lib/fechamento";
 import { enviarEmailVendaRecebida } from "@/lib/mailer";
 import { GARANTIAS_LOCACAO } from "@/lib/contratos";
+import { montarMinuta, nomeDaMinuta } from "@/lib/minuta";
 
 /**
  * Formulário de solicitação de contrato que o corretor abre no celular depois
@@ -327,19 +328,55 @@ async function avisar(novo: { id: number; senha: number | null }, d: DadosAviso)
       AND (unidade = ${d.unidade} OR unidade IS NULL)
   `) as { email: string; nome: string }[];
 
+  /*
+   * O setor de contratos passou a receber o aviso em 29/12/2026, junto com o
+   * rascunho do contrato: é quem vai redigi-lo. Antes só via o card aparecer
+   * no quadro.
+   */
+  const contratos = (await sql`
+    SELECT email, nome FROM usuarios_bi WHERE ativo = true AND role = 'contratos'
+  `) as { email: string; nome: string }[];
+
   const destinos = new Map<string, string>();
   for (const g of gerentes) destinos.set(g.email.toLowerCase(), g.nome);
+  for (const c of contratos) destinos.set(c.email.toLowerCase(), c.nome);
+
+  /*
+   * O corretor recebe o aviso como comprovante de que entregou, mas NÃO o
+   * rascunho: ele não redige contrato, e o arquivo carrega CPF e RG das duas
+   * partes. Por isso o e-mail dele sai antes, sem anexo.
+   */
+  const soAviso = new Set<string>();
   if (d.corretorEmail?.includes("@")) {
     destinos.set(d.corretorEmail.toLowerCase(), d.corretorNome);
+    soAviso.add(d.corretorEmail.toLowerCase());
   }
   if (!destinos.size) {
     console.warn(`${d.tipo} ${novo.id}: ninguém para avisar em ${d.unidade}`);
     return;
   }
 
+  /* O rascunho é montado UMA vez e o mesmo arquivo vai para todos. */
+  const minuta = await montarMinuta({
+    tipo: d.tipo,
+    ref: d.ref,
+    imovelEndereco: texto(d.b.imovel_endereco, 500) || null,
+    valor: texto(d.b.valor_venda, 60),
+    vendedores: d.vendedores,
+    compradores: d.compradores,
+    garantia: texto(d.b.garantia, 40) || null,
+    garantiaDetalhe: texto(d.b.garantia_detalhe, 2000) || null,
+    prazo: texto(d.b.prazo, 60),
+    inicio: texto(d.b.inicio, 60),
+  });
+
   for (const [email, nome] of destinos) {
     await enviarEmailVendaRecebida(email, nome, {
       tipo: d.tipo,
+      anexo:
+        minuta && !soAviso.has(email)
+          ? { nome: nomeDaMinuta(d.tipo, d.ref, novo.senha), conteudo: minuta }
+          : undefined,
       id: novo.id,
       senha: novo.senha,
       ref: d.ref,

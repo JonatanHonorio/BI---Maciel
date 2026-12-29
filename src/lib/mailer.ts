@@ -99,6 +99,8 @@ export interface AvisoVenda {
   compradores: string[];
   /** Só locação; vazio em venda. */
   garantia: string;
+  /** Rascunho do contrato em .docx. Só vai para quem precisa redigi-lo. */
+  anexo?: { nome: string; conteudo: Buffer };
 }
 
 /**
@@ -136,6 +138,9 @@ export async function enviarEmailVendaRecebida(destino: string, nome: string, a:
     from: `"BI Maciel" <${process.env.SMTP_USER}>`,
     to: destino,
     subject: assunto,
+    attachments: a.anexo
+      ? [{ filename: a.anexo.nome, content: a.anexo.conteudo }]
+      : undefined,
     text:
       `Olá, ${nome}.\n\n` +
       `${oQue} para o setor de contratos pelo formulário do BI.\n\n` +
@@ -155,6 +160,12 @@ export async function enviarEmailVendaRecebida(destino: string, nome: string, a:
           .join("")}
       </table>
       <p>O card já está no quadro de contratos, na fase <b>Recebimento dos docs</b>.</p>
+      ${a.anexo
+        ? "<p style=\"background:#fff4e5;border:1px solid #f0c48a;border-radius:8px;padding:10px 12px;font-size:13px\">" +
+          "Vai em anexo o <b>rascunho do contrato</b> já com a qualificação das partes preenchida. " +
+          "É rascunho: confira os trechos marcados <b>«PREENCHER»</b> antes de usar." +
+          "</p>"
+        : ""}
       <p><a href="https://bi.imobiliariamaciel.com.br/contratos"
             style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Abrir o quadro</a></p>
     `,
