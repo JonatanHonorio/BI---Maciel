@@ -213,6 +213,51 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
   }
 
   /*
+   * CEP -> rua, bairro, cidade e estado. Para quem não manda a foto do
+   * comprovante de endereço (pedido do Jonatan em 31/12/2026): digitar o
+   * endereço inteiro no celular é onde o corretor desiste.
+   *
+   * Vale a MESMA regra do documento — só entra em campo vazio, o que ele
+   * digitou vence. Por isso reaproveita `preencherDaLeitura` em vez de ter
+   * uma regra própria que um dia divergiria daquela.
+   *
+   * Devolve a frase que a tela mostra, ou "" quando não há o que dizer.
+   */
+  async function buscarCep(
+    lista: "vendedor" | "comprador",
+    i: number,
+    cep: string
+  ): Promise<string> {
+    const so = cep.replace(/\D/g, "");
+    if (so.length !== 8) return "";
+    try {
+      const r = await fetch(`/api/venda/cep?cep=${so}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return (j.error as string) || "Não deu para consultar o CEP.";
+
+      const achado = {
+        endereco: (j.endereco as string) || "",
+        bairro: (j.bairro as string) || "",
+        cidade: (j.cidade as string) || "",
+        estado: (j.estado as string) || "",
+      };
+      const encheu = preencherDaLeitura(lista, i, achado);
+      const onde = [achado.endereco, achado.bairro, achado.cidade && `${achado.cidade}/${achado.estado}`]
+        .filter(Boolean)
+        .join(" · ");
+
+      // Nada preenchido = ele já tinha digitado tudo. Mostrar o que o CEP diz
+      // mesmo assim serve de conferência: CEP trocado aparece aqui.
+      if (!encheu.length) return onde ? `${onde} — já estava preenchido.` : "";
+      // O ViaCEP não tem o número da casa, e esquecer disso é o erro clássico.
+      const falta = encheu.includes("endereço") ? " Falta o número." : "";
+      return `Pelo CEP: ${encheu.join(", ")}.${falta}`;
+    } catch {
+      return "Não deu para consultar o CEP agora. Digite o endereço à mão.";
+    }
+  }
+
+  /*
    * A matrícula preenche o VENDEDOR, venha ela do bloco dele ou do bloco do
    * negócio — é o documento que diz quem é o dono, e o corretor costuma
    * anexá-la no negócio, que é onde ela sempre esteve.
@@ -484,6 +529,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
         onSubiu={(d) => guardarDocs([...docs, d])}
         onRemover1={removerDoc}
         onCampos={(i, c) => preencherDaLeitura("vendedor", i, c)}
+        onCep={(i, cep) => buscarCep("vendedor", i, cep)}
         onMatricula={preencherDaMatricula}
         titulo={locacao ? "Locador(es)" : "Vendedor(es)"}
         ajuda={
@@ -505,6 +551,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
         onSubiu={(d) => guardarDocs([...docs, d])}
         onRemover1={removerDoc}
         onCampos={(i, c) => preencherDaLeitura("comprador", i, c)}
+        onCep={(i, cep) => buscarCep("comprador", i, cep)}
         onMatricula={preencherDaMatricula}
         titulo={locacao ? "Locatário(s)" : "Comprador(es)"}
         ajuda={
@@ -726,7 +773,7 @@ const Dica = ({ children }: { children: React.ReactNode }) => (
 /** Lista de pessoas que cresce — o motivo de existir esta página. */
 function Pessoas({
   titulo, ajuda, lista, onMudar, onAdicionar, onRemover,
-  lado, envioId, corretorId, docs, onSubiu, onRemover1, onCampos, onMatricula,
+  lado, envioId, corretorId, docs, onSubiu, onRemover1, onCampos, onCep, onMatricula,
 }: {
   titulo: string;
   ajuda: string;
@@ -741,8 +788,31 @@ function Pessoas({
   onSubiu: (d: Doc) => void;
   onRemover1: (d: Doc) => Promise<string>;
   onCampos: (i: number, campos: Record<string, string>) => string[];
+  /** Devolve a frase do que o CEP preencheu, ou "" se não houver o que dizer. */
+  onCep: (i: number, cep: string) => Promise<string>;
   onMatricula: (donos: Record<string, string>[], ato?: string) => string;
 }) {
+  // Mensagem e "buscando…" são por pessoa: o bloco do 2º vendedor não pode
+  // herdar o aviso do 1º.
+  const [msgCep, setMsgCep] = useState<Record<number, string>>({});
+  const [buscandoCep, setBuscandoCep] = useState<number | null>(null);
+  // Guarda o último CEP consultado de cada pessoa para não repetir a chamada
+  // quando o corretor volta ao campo ou digita um traço depois do 8º dígito.
+  const jaBuscado = useRef<Record<number, string>>({});
+
+  async function rodarCep(i: number, valor: string) {
+    const so = valor.replace(/\D/g, "");
+    if (so.length !== 8 || jaBuscado.current[i] === so) return;
+    jaBuscado.current[i] = so;
+    setBuscandoCep(i);
+    try {
+      const frase = await onCep(i, so);
+      setMsgCep((m) => ({ ...m, [i]: frase }));
+    } finally {
+      setBuscandoCep((n) => (n === i ? null : n));
+    }
+  }
+
   return (
     <section className="mb-5 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
       <h2 className="text-sm font-bold uppercase tracking-wide text-gray-500">{titulo}</h2>
@@ -768,7 +838,8 @@ function Pessoas({
           <div className="mb-3 border-b border-gray-200 pb-3">
             <p className="mb-1.5 text-xs text-gray-500">
               Mande primeiro a foto do documento — os campos abaixo se preenchem
-              sozinhos e você só confere.
+              sozinhos e você só confere. Sem o comprovante de endereço, digite
+              o CEP lá embaixo que a rua, o bairro e a cidade vêm junto.
             </p>
             <Documentos
               lado={lado}
@@ -805,7 +876,18 @@ function Pessoas({
               <Mini rotulo="Endereço (rua, número, complemento)" valor={p.endereco} onMudar={(v) => onMudar(i, "endereco", v)} />
             </div>
             <Mini rotulo="Bairro" valor={p.bairro} onMudar={(v) => onMudar(i, "bairro", v)} />
-            <Mini rotulo="CEP" valor={p.cep} onMudar={(v) => onMudar(i, "cep", v)} modo="numeric" />
+            <div>
+              <Mini
+                rotulo="CEP"
+                valor={p.cep}
+                onMudar={(v) => { onMudar(i, "cep", v); void rodarCep(i, v); }}
+                modo="numeric"
+              />
+              {buscandoCep === i && <p className="mt-1 text-xs text-gray-500">buscando o CEP…</p>}
+              {buscandoCep !== i && msgCep[i] && (
+                <p className="mt-1 text-xs text-emerald-700">{msgCep[i]}</p>
+              )}
+            </div>
             <Mini rotulo="Cidade" valor={p.cidade} onMudar={(v) => onMudar(i, "cidade", v)} />
             <Mini rotulo="Estado" valor={p.estado} onMudar={(v) => onMudar(i, "estado", v)} />
             <Mini rotulo="Celular" valor={p.celular} onMudar={(v) => onMudar(i, "celular", v)} modo="tel" />
