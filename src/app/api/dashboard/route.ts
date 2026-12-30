@@ -3,6 +3,8 @@ import { getDb } from "@/lib/db";
 import { parseDateRange } from "@/lib/date-utils";
 import { getSession } from "@/lib/auth";
 import { corretoresDaUnidade, correcoesManuais } from "@/lib/unidade";
+import { unidadesFechamento, tiposFechamento } from "@/lib/permissoes";
+import { UNIDADES_FECHAMENTO } from "@/lib/fechamento";
 
 const EMPRESA_UNIDADE: Record<number, string> = {
   1: "Satélite",
@@ -175,6 +177,136 @@ export async function GET(req: NextRequest) {
     .map(([unidade, v]) => ({ unidade, ...v }))
     .sort((a, b) => b.receita - a.receita);
 
+  /*
+   * FECHAMENTO — o resultado que os gerentes lançam, que é o que a diretoria
+   * acompanha no Resumo desde 30/12/2026 (pedido do Jonatan).
+   *
+   * Por que não serve o número do Kurole, logo acima: `conversoes` só muda
+   * quando alguém importa o dump do KSI nesta máquina. Entre uma importação e
+   * a seguinte os cards ficam parados, e a diretoria via ontem o que já era
+   * verdade anteontem. O fechamento é digitado direto no BI, então o card se
+   * mexe no instante em que o gerente lança — sem depender de dump nenhum.
+   *
+   * Os dois convivem: `conversoes` continua intacto no retorno porque
+   * /estrategico e /funil leem de lá, e porque o ROAS do tráfego é calculado
+   * sobre a receita do Kurole. Quem muda de fonte é só a tela do Resumo.
+   *
+   * JANELA: `data_contrato`, não a competência do período. É o que faz sentido
+   * com um filtro de datas que tem "Hoje", "Ontem" e "7d" — competência só
+   * responderia a mês inteiro. O efeito colateral é que negócio com a data
+   * digitada errada cai no mês errado aqui (há 86 de 1.128 com data fora da
+   * própria competência, quase todos da Satélite em novembro/dezembro). É
+   * fidelidade ao que foi lançado, não conserto: consertar é decisão da
+   * diretoria, e o Jonatan travou qualquer alteração em fechamento até lá.
+   *
+   * ESCOPO: `unidadesFechamento`/`tiposFechamento`, os mesmos da aba de
+   * Fechamento — não o escopo por corretor usado acima. Aqui a unidade é a do
+   * ENVELOPE que o gerente preencheu, que é justamente o que ele reconhece
+   * como "o meu número"; o departamento do corretor no Kurole não entra.
+   */
+  const unidadesOk = unidadesFechamento(session); // null = todas
+  const tiposOk = tiposFechamento(session); // null = as duas verticais
+
+  const fechRows = await sql`
+    SELECT p.unidade, p.tipo,
+      COUNT(*)::int AS qtd,
+      COALESCE(SUM(n.valor), 0) AS valor,
+      COALESCE(SUM(n.comissao), 0) AS comissao
+    FROM fechamento_negocios n
+    JOIN fechamento_periodos p ON p.id = n.periodo_id
+    WHERE n.data_contrato >= ${since} AND n.data_contrato <= ${until}
+      AND (${unidadesOk}::text[] IS NULL OR p.unidade = ANY(${unidadesOk}::text[]))
+      AND (${tiposOk}::text[] IS NULL OR p.tipo = ANY(${tiposOk}::text[]))
+    GROUP BY p.unidade, p.tipo`;
+
+  /*
+   * As colunas de data são TIMESTAMP sem fuso e guardam UTC (o NOW() da Neon
+   * roda com TimeZone=GMT). Converter aqui, no banco, evita que a hora apareça
+   * 3 h adiantada na tela — foi o que o teste mostrou em 30/12.
+   */
+  const [fechUltimo] = await sql`
+    SELECT to_char(
+             MAX(GREATEST(n.criado_em, COALESCE(n.atualizado_em, n.criado_em)))
+               AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo',
+             'DD/MM "às" HH24:MI') AS quando
+    FROM fechamento_negocios n
+    JOIN fechamento_periodos p ON p.id = n.periodo_id
+    WHERE n.data_contrato >= ${since} AND n.data_contrato <= ${until}
+      AND (${unidadesOk}::text[] IS NULL OR p.unidade = ANY(${unidadesOk}::text[]))
+      AND (${tiposOk}::text[] IS NULL OR p.tipo = ANY(${tiposOk}::text[]))`;
+
+  /*
+   * Unidade sem lançamento no período continua aparecendo, zerada — a Dutra em
+   * dezembro é o caso que motivou isso: card sumido é ambíguo (não lançou? ou
+   * perdi o card?), card em R$ 0,00 é informação.
+   *
+   * A base são os pares unidade+vertical que JÁ tiveram negócio alguma vez.
+   * Sem isso, Diretoria e Lançamento — que têm período de locação aberto e
+   * nunca um negócio — virariam dois cards eternamente vazios na tela de quem
+   * só vê locação.
+   */
+  const paresComHistorico = await sql`
+    SELECT DISTINCT p.unidade, p.tipo
+    FROM fechamento_periodos p
+    WHERE EXISTS (SELECT 1 FROM fechamento_negocios n WHERE n.periodo_id = p.id)`;
+
+  interface LinhaFech {
+    unidade: string;
+    qtd_venda: number;
+    valor_venda: number;
+    comissao_venda: number;
+    qtd_locacao: number;
+    valor_locacao: number;
+  }
+  const vazia = (unidade: string): LinhaFech => ({
+    unidade, qtd_venda: 0, valor_venda: 0, comissao_venda: 0, qtd_locacao: 0, valor_locacao: 0,
+  });
+  const noEscopo = (unidade: string, tipo: string) =>
+    (unidadesOk === null || unidadesOk.includes(unidade)) &&
+    (tiposOk === null || tiposOk.includes(tipo as "venda" | "locacao"));
+
+  const fechPorUnidade = new Map<string, LinhaFech>();
+  for (const r of paresComHistorico) {
+    const unidade = String(r.unidade);
+    if (!noEscopo(unidade, String(r.tipo))) continue;
+    if (!fechPorUnidade.has(unidade)) fechPorUnidade.set(unidade, vazia(unidade));
+  }
+  for (const r of fechRows) {
+    const unidade = String(r.unidade);
+    const acc = fechPorUnidade.get(unidade) ?? vazia(unidade);
+    if (r.tipo === "venda") {
+      acc.qtd_venda += Number(r.qtd);
+      acc.valor_venda += Number(r.valor);
+      acc.comissao_venda += Number(r.comissao);
+    } else {
+      acc.qtd_locacao += Number(r.qtd);
+      acc.valor_locacao += Number(r.valor);
+    }
+    fechPorUnidade.set(unidade, acc);
+  }
+
+  // Empate (duas unidades zeradas) cai na ordem fixa de UNIDADES_FECHAMENTO —
+  // sem isso o Postgres devolve a ordem que quiser e os cards dançam de lugar
+  // a cada atualização da tela.
+  const ordemFixa = (u: string) => {
+    const i = (UNIDADES_FECHAMENTO as readonly string[]).indexOf(u);
+    return i < 0 ? UNIDADES_FECHAMENTO.length : i;
+  };
+  const fechUnidades = [...fechPorUnidade.values()].sort((a, b) => {
+    const d = b.valor_venda + b.valor_locacao - (a.valor_venda + a.valor_locacao);
+    return d !== 0 ? d : ordemFixa(a.unidade) - ordemFixa(b.unidade);
+  });
+
+  const fechamento = {
+    vendas: fechUnidades.reduce((t, u) => t + u.qtd_venda, 0),
+    locacoes: fechUnidades.reduce((t, u) => t + u.qtd_locacao, 0),
+    valor_venda: fechUnidades.reduce((t, u) => t + u.valor_venda, 0),
+    valor_locacao: fechUnidades.reduce((t, u) => t + u.valor_locacao, 0),
+    comissao_venda: fechUnidades.reduce((t, u) => t + u.comissao_venda, 0),
+    ultimo_lancamento: (fechUltimo?.quando as string | null) ?? null,
+    por_unidade: fechUnidades,
+  };
+
   return NextResponse.json({
     periodo: { since, until },
     leads: {
@@ -200,6 +332,7 @@ export async function GET(req: NextRequest) {
       receita_locacao: Number(r.receita_locacao),
       conversoes: Number(r.conversoes),
     })),
+    fechamento,
     metas,
   });
 }
