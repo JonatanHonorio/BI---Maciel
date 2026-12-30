@@ -357,7 +357,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
   async function enviar() {
     setErro("");
     if (!f.ref.replace(/\D/g, "")) return setErro("Informe a referência do imóvel.");
-    if (!f.corretor_id) return setErro("Escolha seu nome na lista de corretores.");
+    if (!f.corretor_id) return setErro("Escreva e escolha seu nome no campo de corretor.");
     if (!f.vendedor.some((p) => p.nome.trim())) {
       return setErro(locacao ? "Informe ao menos um locador." : "Informe ao menos um vendedor.");
     }
@@ -468,19 +468,11 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
 
       <Secao titulo={locacao ? "Quem alugou" : "Quem vendeu"}>
         <Campo rotulo="Corretor responsável" obrigatorio>
-          <select
-            value={f.corretor_id}
-            onChange={(e) => set("corretor_id", e.target.value)}
-            className={ENTRADA}
-          >
-            <option value="">escolha seu nome…</option>
-            {corretores.map((c) => (
-              <option key={c.id} value={c.id}>{c.nome}</option>
-            ))}
-          </select>
-          {!corretores.length && (
-            <Dica>carregando a lista… se não aparecer, recarregue a página.</Dica>
-          )}
+          <EscolhaCorretor
+            corretores={corretores}
+            valor={f.corretor_id}
+            onEscolher={(id) => set("corretor_id", id)}
+          />
         </Campo>
       </Secao>
 
@@ -767,6 +759,31 @@ function Pessoas({
             )}
           </div>
 
+          {/*
+            Documento PRIMEIRO, campos depois — pedido do Jonatan em
+            31/12/2026. Com o anexo embaixo, o corretor digitava a ficha
+            inteira e só então via que dava para fotografar: a leitura
+            automática chegava tarde demais para poupar trabalho dele.
+          */}
+          <div className="mb-3 border-b border-gray-200 pb-3">
+            <p className="mb-1.5 text-xs text-gray-500">
+              Mande primeiro a foto do documento — os campos abaixo se preenchem
+              sozinhos e você só confere.
+            </p>
+            <Documentos
+              lado={lado}
+              pessoa={i + 1}
+              rotulos={lado === "vendedor" ? DOCS_VENDEDOR : DOCS_PESSOA}
+              envioId={envioId}
+              corretorId={corretorId}
+              docs={docs.filter((d) => d.lado === lado && d.pessoa === i + 1)}
+              onSubiu={onSubiu}
+              onRemover={onRemover1}
+              onCampos={(c) => onCampos(i, c)}
+              onMatricula={lado === "vendedor" ? onMatricula : undefined}
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <Mini rotulo="Nome completo" valor={p.nome} onMudar={(v) => onMudar(i, "nome", v)} />
@@ -795,20 +812,6 @@ function Pessoas({
             <Mini rotulo="E-mail" valor={p.email} onMudar={(v) => onMudar(i, "email", v)} modo="email" />
           </div>
 
-          <div className="mt-3 border-t border-gray-200 pt-3">
-            <Documentos
-              lado={lado}
-              pessoa={i + 1}
-              rotulos={lado === "vendedor" ? DOCS_VENDEDOR : DOCS_PESSOA}
-              envioId={envioId}
-              corretorId={corretorId}
-              docs={docs.filter((d) => d.lado === lado && d.pessoa === i + 1)}
-              onSubiu={onSubiu}
-              onRemover={onRemover1}
-              onCampos={(c) => onCampos(i, c)}
-              onMatricula={lado === "vendedor" ? onMatricula : undefined}
-            />
-          </div>
         </div>
       ))}
 
@@ -820,6 +823,104 @@ function Pessoas({
       </button>
     </section>
   );
+}
+
+/**
+ * Corretor por BUSCA, não por lista rolante — pedido do Jonatan em 31/12/2026:
+ * são mais de 200 nomes e, no celular, o seletor nativo obriga a passar um por
+ * um até achar o seu.
+ *
+ * Não usa <datalist>: ali o navegador devolve o TEXTO digitado, e o que o
+ * formulário precisa é o ID do corretor (é ele que autoriza o envio de
+ * documento). Fora que o suporte a datalist no celular é irregular.
+ *
+ * A busca ignora acento nos dois lados: metade da lista tem nome acentuado e
+ * ninguém digita "José" no teclado do celular quando está na rua.
+ */
+function EscolhaCorretor({ corretores, valor, onEscolher }: {
+  corretores: { id: number; nome: string }[];
+  valor: string;
+  onEscolher: (id: string) => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const escolhido = corretores.find((c) => String(c.id) === valor);
+
+  // Já escolheu: o nome fica à vista, e trocar é um clique. Deixar o campo de
+  // busca aberto com o nome dentro faria parecer que ainda falta confirmar.
+  if (escolhido) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2">
+        <span className="truncate text-sm font-medium text-emerald-900">{escolhido.nome}</span>
+        <button
+          type="button"
+          onClick={() => { onEscolher(""); setBusca(""); }}
+          className="shrink-0 text-xs font-medium text-blue-700 hover:underline"
+        >
+          trocar
+        </button>
+      </div>
+    );
+  }
+
+  const termo = semAcento(busca.trim());
+  const achados = termo
+    ? corretores.filter((c) => semAcento(c.nome).includes(termo)).slice(0, 12)
+    : [];
+
+  return (
+    <div>
+      <input
+        value={busca}
+        onChange={(e) => setBusca(e.target.value)}
+        onKeyDown={(e) => {
+          // Um resultado só: Enter escolhe. Evita o pulo teclado -> dedo na
+          // tela, que no celular é onde se perde tempo.
+          if (e.key === "Enter" && achados.length === 1) {
+            e.preventDefault();
+            onEscolher(String(achados[0].id));
+          }
+        }}
+        placeholder="digite seu nome…"
+        autoComplete="off"
+        className={ENTRADA}
+      />
+
+      {!corretores.length && (
+        <Dica>carregando a lista… se não aparecer, recarregue a página.</Dica>
+      )}
+
+      {!!corretores.length && !termo && (
+        <Dica>escreva as primeiras letras do seu nome ou do sobrenome.</Dica>
+      )}
+
+      {!!termo && achados.length === 0 && (
+        <p className="mt-1 text-xs text-amber-700">
+          Nenhum corretor com esse nome. Tente o sobrenome; se continuar sem
+          aparecer, fale com o setor de contratos.
+        </p>
+      )}
+
+      {achados.length > 0 && (
+        <ul className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-gray-200">
+          {achados.map((c) => (
+            <li key={c.id}>
+              <button
+                type="button"
+                onClick={() => onEscolher(String(c.id))}
+                className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-blue-50"
+              >
+                {c.nome}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function semAcento(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
 function Mini({ rotulo, valor, onMudar, modo }: {
@@ -927,7 +1028,7 @@ function Documentos({
   if (!corretorId) {
     return (
       <p className="text-xs text-gray-500">
-        Escolha seu nome na lista de corretores, acima, para poder mandar documentos.
+        Escreva seu nome no campo de corretor, lá em cima, para poder mandar documentos.
       </p>
     );
   }
