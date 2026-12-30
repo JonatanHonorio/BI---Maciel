@@ -35,11 +35,36 @@ export const MINUTAS_VENDA: readonly MinutaPadrao[] = [
 ];
 
 /**
- * Vazia até o Jonatan mandar a lista da locação. Enquanto estiver assim, a
- * tela mostra o campo de texto livre que existia antes — é melhor do que um
- * seletor com nada dentro.
+ * Locação, na ordem do sistema (alfabética). A lista é a garantia cruzada
+ * com residencial/comercial, e no seguro-fiança ainda se divide pela
+ * seguradora — por isso são 19 para 10 da venda.
+ *
+ * O campo "garantia" do formulário tem cinco opções e esta lista tem mais
+ * recortes que isso (Caução Poupança e Caucionamento são duas minutas
+ * diferentes, e "Carta fiança" não existe lá). Por isso o seletor mostra
+ * TODAS: filtrar pela garantia escolhida esconderia a minuta certa.
  */
-export const MINUTAS_LOCACAO: readonly MinutaPadrao[] = [];
+export const MINUTAS_LOCACAO: readonly MinutaPadrao[] = [
+  { codigo: 21, nome: "(Carta fiança)(Comercial)" },
+  { codigo: 20, nome: "(Carta fiança)(Residencial)" },
+  { codigo: 19, nome: "(Caução Poupança)(Comercial)" },
+  { codigo: 4, nome: "(Caução Poupança)(Residencial)" },
+  { codigo: 15, nome: "(Caucionamento)(Comercial)" },
+  { codigo: 2, nome: "(Caucionamento)(Residencial)" },
+  { codigo: 9, nome: "(Fiador)(Comercial)" },
+  { codigo: 1, nome: "(Fiador)(Residencial)" },
+  { codigo: 17, nome: "(Seguro Fiança)(Comercial)" },
+  { codigo: 92, nome: "(Seguro Fiança)(Comercial) POTTENCIAL" },
+  { codigo: 83, nome: "(Seguro Fiança)(Comercial) LOFT" },
+  { codigo: 68, nome: "(Seguro Fiança)(Comercial) PORTO SEGURO" },
+  { codigo: 16, nome: "(Seguro Fiança)(Residencial)" },
+  { codigo: 81, nome: "(Seguro Fiança)(Residencial) LOFT" },
+  { codigo: 69, nome: "(Seguro Fiança)(Residencial) PORTO SEGURO" },
+  { codigo: 93, nome: "(Seguro Fiança)(Residencial) POTTENCIAL" },
+  { codigo: 18, nome: "(Sem Garantia)(Comercial)" },
+  { codigo: 5, nome: "(Sem Garantia)(Residencial)" },
+  { codigo: 35, nome: "(Título de Capitalização) (Residencial)" },
+];
 
 export function minutasDoTipo(tipo: "venda" | "locacao"): readonly MinutaPadrao[] {
   return tipo === "locacao" ? MINUTAS_LOCACAO : MINUTAS_VENDA;
