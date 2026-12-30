@@ -2,10 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { put, del } from "@vercel/blob";
 import { getDb } from "@/lib/db";
 import { corretoresParaRateio } from "@/lib/fechamento";
-import { extrairDocumento, type CamposPessoa, type Uso } from "@/lib/extrair-documento";
+import {
+  extrairDocumento, extrairMatricula, type CamposPessoa, type Uso,
+} from "@/lib/extrair-documento";
 
 /** Dias que um documento sem card sobrevive antes da faxina. */
 const DIAS_DE_RASCUNHO = 3;
+
+/**
+ * A matrícula tem leitura própria (30/12/2026): não tem "titular", tem um
+ * histórico de atos, e o que o corretor quer de lá é quem é o DONO — para
+ * preencher o bloco do vendedor. O rótulo é o mesmo nas duas listas da
+ * tela (bloco da pessoa e bloco do negócio); vale de onde vier.
+ */
+const ROTULO_MATRICULA = "Matrícula do imóvel";
 
 /**
  * Documentos que o corretor manda junto da solicitação de contrato
@@ -163,11 +173,22 @@ export async function POST(req: NextRequest) {
    * Lê o documento com o arquivo que JÁ está guardado. A ordem importa: se
    * a leitura cair, o papel não se perde.
    */
+  const rotulo = texto(form.get("rotulo"), 40);
   let campos: CamposPessoa = {};
+  let proprietarios: CamposPessoa[] = [];
+  let onus: string[] = [];
+  let ato: string | undefined;
   let avisoLeitura: string | undefined;
   let uso: Uso | undefined;
-  if (lerVale(form.get("rotulo"))) {
-    const leitura = await extrairDocumento(await arquivo.arrayBuffer(), arquivo.type, texto(form.get("rotulo"), 40));
+  if (rotulo === ROTULO_MATRICULA) {
+    const leitura = await extrairMatricula(await arquivo.arrayBuffer(), arquivo.type);
+    proprietarios = leitura.proprietarios;
+    onus = leitura.onus;
+    ato = leitura.ato;
+    avisoLeitura = leitura.erro;
+    uso = leitura.uso;
+  } else if (lerVale(rotulo)) {
+    const leitura = await extrairDocumento(await arquivo.arrayBuffer(), arquivo.type, rotulo);
     campos = leitura.campos;
     avisoLeitura = leitura.erro;
     uso = leitura.uso;
@@ -180,7 +201,7 @@ export async function POST(req: NextRequest) {
       envio_id, lado, pessoa, rotulo, nome_arquivo, pathname, mime, tamanho, corretor_id
     ) VALUES (
       ${envioId}, ${LADOS.has(lado) ? lado : "negocio"}, ${pessoa},
-      ${texto(form.get("rotulo"), 40) || null}, ${arquivo.name.slice(-120) || nome},
+      ${rotulo || null}, ${arquivo.name.slice(-120) || nome},
       ${enviado.pathname}, ${arquivo.type.slice(0, 80)}, ${arquivo.size}, ${corretor.id}
     ) RETURNING id, nome_arquivo, rotulo
   `) as { id: number; nome_arquivo: string; rotulo: string | null }[];
@@ -202,7 +223,9 @@ export async function POST(req: NextRequest) {
     `.catch((e) => console.error("documento: falha ao registrar uso da IA", e));
   }
 
-  return NextResponse.json({ ok: true, ...linha, campos, aviso: avisoLeitura });
+  return NextResponse.json({
+    ok: true, ...linha, campos, proprietarios, onus, ato, aviso: avisoLeitura,
+  });
 }
 
 /**
@@ -227,12 +250,12 @@ async function faxinaDeRascunhos(sql: ReturnType<typeof getDb>) {
 }
 
 /**
- * Matrícula e IPTU não têm dados de pessoa — ler custaria uma chamada por
- * nada. Documento de pessoa, sim.
+ * IPTU e proposta não têm dados de pessoa — ler custaria uma chamada por
+ * nada. Documento de pessoa, sim. A matrícula tem, mas não passa por aqui:
+ * vai pelo `extrairMatricula`, que procura outra coisa.
  */
-function lerVale(rotulo: FormDataEntryValue | null): boolean {
-  const r = texto(rotulo, 40);
-  return r !== "Matrícula do imóvel" && r !== "IPTU" && r !== "Proposta assinada";
+function lerVale(rotulo: string): boolean {
+  return rotulo !== "IPTU" && rotulo !== "Proposta assinada";
 }
 
 /**

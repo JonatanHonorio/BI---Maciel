@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { ehOrigemValida } from "@/lib/origens";
+import { ehMinutaValida, minutasDoTipo } from "@/lib/minutas-padrao";
 import { montarEndereco, parte, type ImovelEndereco } from "@/lib/imovel-endereco";
 import { unidadeDoCorretor, nomeCorrigido } from "@/lib/unidade";
 import { corretoresParaRateio } from "@/lib/fechamento";
@@ -287,14 +289,25 @@ function montarObservacao(b: Record<string, unknown>, loc: boolean): string {
     const v = texto(b[chave], max);
     if (v) linhas.push(`${rotulo}: ${v}`);
   };
-  por("Item da minuta", "item_minuta", 200);
+  // Item da minuta: onde existe lista (venda), só entra o que está nela —
+  // rota pública. Onde ainda não existe (locação), vale o texto digitado.
+  const minuta = texto(b.item_minuta, 200);
+  const tipoDaMinuta = loc ? "locacao" : "venda";
+  if (minutasDoTipo(tipoDaMinuta).length === 0) {
+    if (minuta) linhas.push(`Item da minuta: ${minuta}`);
+  } else if (ehMinutaValida(tipoDaMinuta, minuta)) {
+    linhas.push(`Item da minuta: ${minuta}`);
+  }
   por(loc ? "Valor do aluguel" : "Valor da venda", "valor_venda", 60);
   if (loc) {
     por("Prazo do contrato", "prazo", 60);
     por("Início previsto", "inicio", 60);
   }
-  por("Origem do cliente", "origem", 120);
-  por("Comissão / rateio", "comissao", 500);
+  // A tela manda a origem de uma lista fechada; rota pública, então o que
+  // não está na lista é descartado em vez de virar mídia inventada no card.
+  const origem = texto(b.origem, 120);
+  if (ehOrigemValida(origem)) linhas.push(`Origem do cliente: ${origem}`);
+  por("Comissão / Barrinha ou Parceria", "comissao", 500);
   por("Observações do corretor", "observacao", 2000);
   return linhas.join("\n");
 }

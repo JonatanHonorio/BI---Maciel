@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { GARANTIAS_LOCACAO, rotulosDoTipo } from "@/lib/contratos";
+import { ORIGENS_FECHAMENTO } from "@/lib/origens";
+import { minutasDoTipo, rotuloDaMinuta } from "@/lib/minutas-padrao";
 
 /**
  * Formulário público de solicitação de contrato — VENDA (`/venda`, 02/12/2026)
@@ -56,13 +58,23 @@ interface Doc {
   pessoa: number | null;
 }
 
+const ROTULO_MATRICULA = "Matrícula do imóvel";
+
 const DOCS_PESSOA = [
   "RG ou CNH", "CPF", "Comprovante de endereço", "Certidão de estado civil",
   "Comprovante de renda", "Outro",
 ];
 
+/**
+ * O vendedor (o locador, na locação) pode mandar a matrícula no bloco dele:
+ * é de lá que sai a qualificação do dono, e foi o pedido do Jonatan em
+ * 30/12/2026. Fica no FIM da lista para o rótulo padrão continuar sendo o
+ * RG, que é o que ele manda em quase toda vez.
+ */
+const DOCS_VENDEDOR = [...DOCS_PESSOA, ROTULO_MATRICULA];
+
 const DOCS_NEGOCIO = [
-  "Matrícula do imóvel", "IPTU", "Proposta assinada", "Outro",
+  ROTULO_MATRICULA, "IPTU", "Proposta assinada", "Outro",
 ];
 
 /** Como cada campo é chamado na tela — entra no aviso do que foi preenchido. */
@@ -107,6 +119,7 @@ const VAZIO: Form = {
 export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
   const locacao = tipo === "locacao";
   const r = rotulosDoTipo(tipo);
+  const minutas = minutasDoTipo(tipo);
 
   /* Um rascunho por tipo: o corretor que manda uma venda e uma locação no
      mesmo dia não pode ver uma vazar na outra. */
@@ -197,6 +210,42 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
       [lista]: x[lista].map((p, j) => (j === i ? { ...p, ...aPreencher } : p)),
     }));
     return nomes;
+  }
+
+  /*
+   * A matrícula preenche o VENDEDOR, venha ela do bloco dele ou do bloco do
+   * negócio — é o documento que diz quem é o dono, e o corretor costuma
+   * anexá-la no negócio, que é onde ela sempre esteve.
+   *
+   * Um imóvel de casal tem dois proprietários no mesmo ato: o segundo abre
+   * uma pessoa nova, em vez de se perder. Vale a mesma regra de sempre — só
+   * entra em campo vazio.
+   */
+  function preencherDaMatricula(donos: Record<string, string>[], ato?: string): string {
+    if (!donos.length) return "";
+    const lista = fAgora.current.vendedor.map((x) => ({ ...x }));
+    const nomes: string[] = [];
+
+    donos.forEach((dono, i) => {
+      while (lista.length <= i) lista.push({ ...PESSOA_VAZIA });
+      const alvo = lista[i];
+      for (const [chave, valor] of Object.entries(dono)) {
+        const k = chave as keyof Pessoa;
+        if (!(k in alvo) || !valor) continue;
+        if (String(alvo[k] ?? "").trim()) continue; // o que ele digitou vence
+        alvo[k] = valor;
+        const nome = NOME_DO_CAMPO[k] ?? chave;
+        if (!nomes.includes(nome)) nomes.push(nome);
+      }
+    });
+    if (!nomes.length) return "";
+
+    setF((x) => ({ ...x, vendedor: lista }));
+    const quem = locacao
+      ? (donos.length > 1 ? "os locadores" : "o locador")
+      : (donos.length > 1 ? "os vendedores" : "o vendedor");
+    return `Pela matrícula${ato ? ` (${ato})` : ""} preenchemos ${quem}: ` +
+      `${nomes.join(", ")}. Confira antes de enviar.`;
   }
 
   /*
@@ -443,6 +492,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
         onSubiu={(d) => guardarDocs([...docs, d])}
         onRemover1={removerDoc}
         onCampos={(i, c) => preencherDaLeitura("vendedor", i, c)}
+        onMatricula={preencherDaMatricula}
         titulo={locacao ? "Locador(es)" : "Vendedor(es)"}
         ajuda={
           locacao
@@ -463,6 +513,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
         onSubiu={(d) => guardarDocs([...docs, d])}
         onRemover1={removerDoc}
         onCampos={(i, c) => preencherDaLeitura("comprador", i, c)}
+        onMatricula={preencherDaMatricula}
         titulo={locacao ? "Locatário(s)" : "Comprador(es)"}
         ajuda={
           locacao
@@ -529,16 +580,36 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
             className={ENTRADA} />
         </Campo>
         <Campo rotulo="Item da minuta padrão">
-          <input value={f.item_minuta} onChange={(e) => set("item_minuta", e.target.value)}
-            placeholder="o setor de contratos sabe do que se trata" className={ENTRADA} />
+          {/* A lista é a do setor de contratos, com o número de lá. Enquanto
+              um tipo não tiver lista (a locação, até o Jonatan mandar), fica
+              o campo livre de antes — seletor vazio seria pior. */}
+          {minutas.length > 0 ? (
+            <select value={f.item_minuta} onChange={(e) => set("item_minuta", e.target.value)}
+              className={ENTRADA}>
+              <option value="">Selecione…</option>
+              {minutas.map((m) => (
+                <option key={m.codigo} value={rotuloDaMinuta(m)}>
+                  {m.codigo} — {m.nome}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input value={f.item_minuta} onChange={(e) => set("item_minuta", e.target.value)}
+              placeholder="o setor de contratos sabe do que se trata" className={ENTRADA} />
+          )}
         </Campo>
         <Campo rotulo="Origem do cliente">
-          <input value={f.origem} onChange={(e) => set("origem", e.target.value)}
-            placeholder="Site, Indicação, Placa, Carteira…" className={ENTRADA} />
+          {/* Mesma lista do fechamento (@/lib/origens): origem digitada à mão
+              não casa com nenhum relatório e some na hora de somar por mídia. */}
+          <select value={f.origem} onChange={(e) => set("origem", e.target.value)} className={ENTRADA}>
+            <option value="">Selecione…</option>
+            {ORIGENS_FECHAMENTO.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
         </Campo>
-        <Campo rotulo="Comissão / rateio">
+        <Campo rotulo="Comissão / Barrinha ou Parceria">
           <textarea value={f.comissao} onChange={(e) => set("comissao", e.target.value)} rows={2}
-            placeholder="Quem participa e com qual percentual, se houver divisão." className={ENTRADA} />
+            placeholder="Quem divide e com qual percentual — barrinha entre corretores da casa, parceria com outra imobiliária."
+            className={ENTRADA} />
         </Campo>
         <Campo rotulo="Observações">
           <textarea value={f.observacao} onChange={(e) => set("observacao", e.target.value)} rows={3}
@@ -560,6 +631,7 @@ export default function SolicitacaoContrato({ tipo }: { tipo: Tipo }) {
           docs={docs.filter((d) => d.lado === "negocio")}
           onSubiu={(d) => guardarDocs([...docs, d])}
           onRemover={removerDoc}
+          onMatricula={preencherDaMatricula}
         />
       </Secao>
 
@@ -662,7 +734,7 @@ const Dica = ({ children }: { children: React.ReactNode }) => (
 /** Lista de pessoas que cresce — o motivo de existir esta página. */
 function Pessoas({
   titulo, ajuda, lista, onMudar, onAdicionar, onRemover,
-  lado, envioId, corretorId, docs, onSubiu, onRemover1, onCampos,
+  lado, envioId, corretorId, docs, onSubiu, onRemover1, onCampos, onMatricula,
 }: {
   titulo: string;
   ajuda: string;
@@ -677,6 +749,7 @@ function Pessoas({
   onSubiu: (d: Doc) => void;
   onRemover1: (d: Doc) => Promise<string>;
   onCampos: (i: number, campos: Record<string, string>) => string[];
+  onMatricula: (donos: Record<string, string>[], ato?: string) => string;
 }) {
   return (
     <section className="mb-5 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
@@ -726,13 +799,14 @@ function Pessoas({
             <Documentos
               lado={lado}
               pessoa={i + 1}
-              rotulos={DOCS_PESSOA}
+              rotulos={lado === "vendedor" ? DOCS_VENDEDOR : DOCS_PESSOA}
               envioId={envioId}
               corretorId={corretorId}
               docs={docs.filter((d) => d.lado === lado && d.pessoa === i + 1)}
               onSubiu={onSubiu}
               onRemover={onRemover1}
               onCampos={(c) => onCampos(i, c)}
+              onMatricula={lado === "vendedor" ? onMatricula : undefined}
             />
           </div>
         </div>
@@ -782,6 +856,7 @@ function Mini({ rotulo, valor, onMudar, modo }: {
  */
 function Documentos({
   lado, pessoa, rotulos, envioId, corretorId, docs, onSubiu, onRemover, onCampos,
+  onMatricula,
 }: {
   lado: "vendedor" | "comprador" | "negocio";
   pessoa: number | null;
@@ -793,11 +868,14 @@ function Documentos({
   onRemover: (d: Doc) => Promise<string>;
   /** Só existe no bloco de uma pessoa: documento do negócio não preenche ficha. */
   onCampos?: (campos: Record<string, string>) => string[];
+  /** Devolve a frase pronta do que a matrícula preencheu, ou "" se nada. */
+  onMatricula?: (donos: Record<string, string>[], ato?: string) => string;
 }) {
   const [rotulo, setRotulo] = useState(rotulos[0]);
   const [subindo, setSubindo] = useState(0);
   const [erro, setErro] = useState("");
-  const [lido, setLido] = useState<string[]>([]);
+  const [lido, setLido] = useState("");
+  const [onus, setOnus] = useState<string[]>([]);
   const entrada = useRef<HTMLInputElement>(null);
 
   async function escolheu(e: React.ChangeEvent<HTMLInputElement>) {
@@ -821,9 +899,22 @@ function Documentos({
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || "Não deu para mandar este arquivo.");
         onSubiu({ id: j.id, nome_arquivo: j.nome_arquivo, rotulo: j.rotulo, lado, pessoa });
-        if (onCampos && j.campos && Object.keys(j.campos).length) {
+
+        if (rotulo === ROTULO_MATRICULA) {
+          const donos = (j.proprietarios ?? []) as Record<string, string>[];
+          setOnus((j.onus ?? []) as string[]);
+          const frase = onMatricula ? onMatricula(donos, j.ato as string | undefined) : "";
+          if (frase) setLido(frase);
+          else if (!donos.length) {
+            // A matrícula fica guardada do mesmo jeito — isto é só o aviso
+            // de que ela não poupou digitação.
+            setErro("Não deu para identificar o proprietário nesta matrícula. Preencha à mão.");
+          }
+        } else if (onCampos && j.campos && Object.keys(j.campos).length) {
           const encheu = onCampos(j.campos as Record<string, string>);
-          if (encheu.length) setLido(encheu);
+          if (encheu.length) {
+            setLido(`Preenchemos pelo documento: ${encheu.join(", ")}. Confira antes de enviar.`);
+          }
         }
       } catch (err) {
         setErro(err instanceof Error ? err.message : "Não deu para mandar este arquivo.");
@@ -871,10 +962,22 @@ function Documentos({
 
       {erro && <p className="mt-1 text-xs text-red-600">{erro}</p>}
 
-      {lido.length > 0 && (
+      {lido && (
         <p className="mt-1.5 rounded-lg bg-emerald-50 px-2 py-1.5 text-xs text-emerald-800">
-          Preenchemos pelo documento: <b>{lido.join(", ")}</b>. Confira antes de enviar.
+          {lido}
         </p>
+      )}
+
+      {/* Ônus da matrícula: penhora, hipoteca, alienação fiduciária, usufruto.
+          Não preenche campo nenhum — é para o corretor ver antes de prometer
+          escritura limpa, e para ele avisar o setor de contratos. */}
+      {onus.length > 0 && (
+        <div className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+          <b>Esta matrícula tem ônus.</b> Confirme com o setor de contratos:
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {onus.map((o, i) => <li key={i}>{o}</li>)}
+          </ul>
+        </div>
       )}
 
       {docs.length > 0 && (
@@ -892,6 +995,10 @@ function Documentos({
                   setErro("");
                   const falha = await onRemover(d);
                   if (falha) setErro(falha);
+                  // Tirou a matrícula, some o aviso de ônus: ele fala de um
+                  // documento que não está mais aqui. O que ela preencheu
+                  // fica — é da pessoa, não do arquivo.
+                  else if (d.rotulo === ROTULO_MATRICULA) setOnus([]);
                 }}
                 className="shrink-0 text-red-600 hover:underline"
               >

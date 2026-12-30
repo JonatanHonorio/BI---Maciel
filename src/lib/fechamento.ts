@@ -9,25 +9,14 @@ export const UNIDADES_FECHAMENTO = [
 ] as const;
 
 /**
- * ⚠️ Esta lista tem uma GÊMEA em `ORIGENS` no FechamentoForm — o formulário é
- * client component e não pode importar daqui, porque este módulo puxa `fs`
- * via @/lib/unidade. Mexeu numa, mexa na outra.
+ * A lista de origens saiu daqui em 30/12/2026 e foi para `@/lib/origens`,
+ * que não importa nada e por isso também serve às telas — este módulo puxa
+ * `fs` via @/lib/unidade e nunca pôde ser importado por client component.
+ * Era o que obrigava a manter uma cópia à mão no FechamentoForm.
  *
- * "Composição" (30/09/2026) é a venda feita em parceria com outra
- * imobiliária: o negócio é da casa, mas a comissão é repartida com quem
- * trouxe a outra ponta.
- *
- * "Tráfego Pago" (03/11/2026) entrou no lugar de "V4", a agência que a
- * Maciel não usa mais. É o nome do CANAL, não do fornecedor — foi a troca
- * de agência que deixou as vendas de anúncio sem onde ser lançadas, e com
- * o canal no rótulo a lista sobrevive à próxima troca.
+ * Reexportada aqui para quem já importava deste módulo.
  */
-export const ORIGENS_FECHAMENTO = [
-  "Cliente de Carteira", "Plantão de Vendas", "Canal Pro", "Indicação",
-  "Composição", "Site",
-  "Placa", "OLX", "ZAP", "VivaReal", "ImovelWeb", "Fachada da Imobiliária",
-  "Tráfego Pago", "Facebook", "Instagram", "Panfletos", "Status/Story",
-] as const;
+export { ORIGENS_FECHAMENTO, ehOrigemValida, type OrigemFechamento } from "./origens";
 
 export const PAGAMENTOS_FECHAMENTO = [
   "Financiamento", "A Vista", "Fgts", "Consórcio", "Parcelado",

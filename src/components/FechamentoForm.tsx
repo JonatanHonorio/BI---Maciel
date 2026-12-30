@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { fmtMoney } from "@/lib/format";
 import { PERMITE_NOME_LIVRE_NO_RATEIO } from "@/lib/flags";
+import { ORIGENS_FECHAMENTO } from "@/lib/origens";
 import { camposFaltando, erroCamposFaltando } from "@/lib/negocio-obrigatorio";
 import {
   REGRAS, resumoRateio, pctTexto, temBlocoLancamento, percentualGerencia,
@@ -175,16 +176,10 @@ function distribuirCaptacao(
   );
 }
 
-// Gêmea de ORIGENS_FECHAMENTO em @/lib/fechamento (que não pode ser
-// importado aqui: puxa `fs`). "Composição" = venda em parceria com outra
-// imobiliária, pedida pelo Jonatan em 30/09/2026. "Tráfego Pago" entrou no
-// lugar de "V4" em 03/11/2026 — ver o comentário de lá.
-const ORIGENS = [
-  "Cliente de Carteira", "Plantão de Vendas", "Canal Pro", "Indicação",
-  "Composição", "Site",
-  "Placa", "OLX", "ZAP", "VivaReal", "ImovelWeb", "Fachada da Imobiliária",
-  "Tráfego Pago", "Facebook", "Instagram", "Panfletos", "Status/Story",
-];
+// A lista mora em @/lib/origens, que não importa nada e por isso pode vir
+// para dentro de um client component (30/12/2026). Até então havia uma
+// cópia à mão aqui, com o risco de desencontro que o nome "gêmea" avisava.
+const ORIGENS: readonly string[] = ORIGENS_FECHAMENTO;
 const PAGAMENTOS = ["Financiamento", "A Vista", "Fgts", "Consórcio", "Parcelado"];
 const TAXA_COMISSAO_VENDA = 0.06;
 
